@@ -35,7 +35,6 @@ jobs:
 
           commands: |
             autofix
-            test
             poetry-lock
             poe
             prerelease
