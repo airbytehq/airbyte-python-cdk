@@ -3,12 +3,14 @@
 #
 
 import ast
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any, Mapping, Optional, Set, Tuple, Type
 
 from jinja2 import meta
 from jinja2.environment import Template
 from jinja2.exceptions import UndefinedError
+from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment
 
 from airbyte_cdk.models import FailureType
@@ -17,6 +19,9 @@ from airbyte_cdk.sources.declarative.interpolation.interpolation import Interpol
 from airbyte_cdk.sources.declarative.interpolation.macros import macros
 from airbyte_cdk.sources.types import Config
 from airbyte_cdk.utils import AirbyteTracedException
+
+_MAX_SEQUENCE_REPETITION_LENGTH = 100_000
+_SEQUENCE_TYPES = (str, bytes, bytearray, list, tuple)
 
 
 class StreamPartitionAccessEnvironment(SandboxedEnvironment):
@@ -30,6 +35,28 @@ class StreamPartitionAccessEnvironment(SandboxedEnvironment):
         if attr in ["_partition"]:
             return True
         return super().is_safe_attribute(obj, attr, value)  # type: ignore  # for some reason, mypy says 'Returning Any from function declared to return "bool"'
+
+    intercepted_binops = frozenset({"*"})
+
+    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
+        if operator == "*":
+            sequence, repetitions = _sequence_repetition(left, right)
+            if (
+                sequence is not None
+                and len(sequence) * repetitions > _MAX_SEQUENCE_REPETITION_LENGTH
+            ):
+                raise ValueError(
+                    f"Jinja sequence repetition exceeds the maximum length of {_MAX_SEQUENCE_REPETITION_LENGTH}."
+                )
+        return super().call_binop(context, operator, left, right)
+
+
+def _sequence_repetition(left: Any, right: Any) -> tuple[Sequence[Any] | None, int]:
+    if isinstance(left, _SEQUENCE_TYPES) and isinstance(right, int):
+        return left, right
+    if isinstance(right, _SEQUENCE_TYPES) and isinstance(left, int):
+        return right, left
+    return None, 0
 
 
 # These aliases are used to deprecate existing keywords without breaking all existing connectors.
