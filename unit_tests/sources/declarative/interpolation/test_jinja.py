@@ -71,7 +71,7 @@ def test_literals(s, value):
 @pytest.mark.parametrize("template", ["{{ 'A' * 10_001 }}", "{{ config.count * [1, 2] }}"])
 def test_sequence_repetition_is_bounded(template: str) -> None:
     with pytest.raises(ValueError, match="sequence repetition exceeds"):
-        interpolation.eval(template, {"count": 50_001})
+        interpolation.eval(template, {"count": 5_001})
 
 
 def test_small_sequence_repetition_is_unchanged() -> None:

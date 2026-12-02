@@ -20,7 +20,7 @@ from airbyte_cdk.sources.declarative.interpolation.macros import macros
 from airbyte_cdk.sources.types import Config
 from airbyte_cdk.utils import AirbyteTracedException
 
-_MAX_SEQUENCE_REPETITION_LENGTH = 100_000
+_MAX_SEQUENCE_REPETITION_LENGTH = 10_000
 _SEQUENCE_TYPES = (str, bytes, bytearray, list, tuple)
 
 
