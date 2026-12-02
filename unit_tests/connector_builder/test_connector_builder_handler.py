@@ -1484,6 +1484,66 @@ def test_handle_read_external_oauth_request(deployment_mode, token_url, expected
             assert expected_error in error_message["stacktrace"]
 
 
+@pytest.mark.parametrize("header_name", ["X-Api-Key", "Authorization"])
+@pytest.mark.parametrize(
+    "final_location, allowed",
+    [
+        ("/records", True),
+        ("https://API.SENDGRID.COM:443/records", True),
+        ("//other.example/records", False),
+        ("http://api.sendgrid.com/records", False),
+        ("https://api.sendgrid.com:8443/records", False),
+    ],
+)
+def test_builder_http_redirects_stay_on_origin(
+    requests_mock, monkeypatch, header_name: str, final_location: str, allowed: bool
+) -> None:
+    monkeypatch.setenv("DEPLOYMENT_MODE", "OSS")
+    config = copy.deepcopy(TEST_READ_CONFIG)
+    config["header_value"] = "test-header-value"
+    retriever = config["__injected_declarative_manifest"]["definitions"]["retriever"]
+    retriever.pop("partition_router")
+    retriever.pop("paginator")
+    retriever["requester"].pop("authenticator")
+    retriever["requester"]["request_headers"] = {header_name: "{{ config.header_value }}"}
+
+    requests_mock.get(
+        f"{_stream_url_base}/v3/marketing/lists", status_code=302, headers={"Location": "/step"}
+    )
+    requests_mock.get(
+        f"{_stream_url_base}/step", status_code=307, headers={"Location": final_location}
+    )
+    if allowed:
+        final_url = (
+            f"{_stream_url_base}{final_location}"
+            if final_location.startswith("/")
+            else final_location
+        )
+        requests_mock.get(final_url, json=MOCK_RESPONSE)
+    catalog = ConfiguredAirbyteCatalogSerializer.load(CONFIGURED_CATALOG)
+    limits = TestLimits(max_records=10, max_pages_per_slice=1, max_slices=1)
+    source = create_source(config, limits, catalog)
+
+    output = handle_connector_builder_request(source, "test_read", config, catalog, [], limits)
+
+    expected_paths = ["/v3/marketing/lists", "/step"]
+    if allowed:
+        expected_paths.append("/records")
+    assert [request.path for request in requests_mock.request_history] == expected_paths
+    assert all(
+        request.headers[header_name] == config["header_value"]
+        for request in requests_mock.request_history
+    )
+    if allowed:
+        assert output.record.data["slices"][0]["pages"][0]["records"] == MOCK_RESPONSE["result"]
+    else:
+        assert any(
+            "different origin" in log["message"]
+            for log in output.record.data["logs"]
+            if log["level"] == "ERROR"
+        )
+
+
 def test_read_stream_exception_with_secrets():
     # Define the test parameters
     config = {"__injected_declarative_manifest": "test_manifest", "api_key": "super_secret_key"}
