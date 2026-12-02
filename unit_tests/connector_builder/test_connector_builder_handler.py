@@ -819,6 +819,53 @@ def test_config_update() -> None:
         assert output.record.data["latest_config_update"]
 
 
+@pytest.mark.parametrize("refresh_token_name", ["refresh_token", "next_token"])
+def test_oauth_refresh_response_redacts_tokens(requests_mock, refresh_token_name: str) -> None:
+    token_endpoint = "https://oauth.example.com/token"
+    rotated_access_token = "updated-access-token"
+    rotated_refresh_token = "updated-refresh-token"
+    requests_mock.post(
+        token_endpoint,
+        json={
+            "access_token": rotated_access_token,
+            refresh_token_name: rotated_refresh_token,
+            "expires_in": 3600,
+        },
+    )
+    requests_mock.get(f"{_stream_url_base}/v3/marketing/lists", json=MOCK_RESPONSE)
+    config = copy.deepcopy(TEST_READ_CONFIG)
+    config["credentials"] = {
+        "client_id": "test-client",
+        "client_secret": "test-client-secret",
+        "refresh_token": "original-refresh-token",
+    }
+    config["__injected_declarative_manifest"]["definitions"]["retriever"]["requester"][
+        "authenticator"
+    ] = {
+        "type": "OAuthAuthenticator",
+        "token_refresh_endpoint": token_endpoint,
+        "client_id": "{{ config.credentials.client_id }}",
+        "client_secret": "{{ config.credentials.client_secret }}",
+        "refresh_token_updater": {"refresh_token_name": refresh_token_name},
+    }
+    catalog = ConfiguredAirbyteCatalogSerializer.load(CONFIGURED_CATALOG)
+    limits = TestLimits(max_records=10, max_pages_per_slice=1, max_slices=1)
+    source = create_source(config, limits, catalog)
+
+    output = handle_connector_builder_request(source, "test_read", config, catalog, [], limits)
+
+    data = output.record.data
+    assert data["latest_config_update"]["credentials"]["refresh_token"] == rotated_refresh_token
+    [auth_response] = [
+        request["response"] for request in data["auxiliary_requests"] if request["type"] == "AUTH"
+    ]
+    assert json.loads(auth_response["body"]) == {
+        "access_token": "****",
+        refresh_token_name: "****",
+        "expires_in": 3600,
+    }
+
+
 @patch("traceback.TracebackException.from_exception")
 def test_read_returns_error_response(mock_from_exception):
     class MockDeclarativeStream:
