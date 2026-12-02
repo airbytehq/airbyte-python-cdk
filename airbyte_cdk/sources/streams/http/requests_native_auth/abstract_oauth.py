@@ -474,14 +474,13 @@ class AbstractOauth2Authenticator(AuthBase):
 
             response_json = response.json()
 
-            try:
-                # extract the access token and add to secrets to avoid logging the raw value
-                access_key = self._extract_access_token(response_json)
-                if access_key:
-                    add_to_secrets(access_key)
-            except ResponseKeysMaxRecurtionReached as e:
-                # could not find the access token in the response, so do nothing
-                pass
+            for extract_token in (self._extract_access_token, self._extract_refresh_token):
+                try:
+                    token = extract_token(response_json)
+                except ResponseKeysMaxRecurtionReached:
+                    continue
+                if token:
+                    add_to_secrets(token)
 
             self._log_response(response)
 
