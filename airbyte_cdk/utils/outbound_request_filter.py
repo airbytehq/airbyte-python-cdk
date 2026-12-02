@@ -222,7 +222,7 @@ def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestinatio
                 _reject_blocked_hostname(cname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
 
         address_info_entries = socket.getaddrinfo(
-            hostname,
+            raw_hostname,
             parsed_url.port,
             flags=socket.AI_CANONNAME,
         )

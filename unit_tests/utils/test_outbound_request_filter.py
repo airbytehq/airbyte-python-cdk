@@ -422,8 +422,10 @@ def test_redirect_destination_is_revalidated(mocker):
     assert [request.url for request in adapter.request_history] == ["https://allowed.example/start"]
 
 
-def test_https_connection_uses_validated_addresses_and_original_tls_hostname(mocker):
+@pytest.mark.parametrize("trailing_dot", ["", "."])
+def test_https_connection_uses_validated_addresses_and_original_tls_hostname(mocker, trailing_dot):
     hostname = "target.example"
+    dns_hostname = hostname + trailing_dot
     ipv6 = "2001:4860:4860::8888"
     ipv4 = "8.8.8.8"
     resolver = mocker.patch.object(socket, "getaddrinfo", return_value=_address_info(ipv6, ipv4))
@@ -442,9 +444,9 @@ def test_https_connection_uses_validated_addresses_and_original_tls_hostname(moc
 
     with Session() as session, pytest.raises(RuntimeError, match="Reached TLS setup"):
         session.trust_env = False
-        session.get(f"https://{hostname}:8443/")
+        session.get(f"https://{dns_hostname}:8443/")
 
-    resolver.assert_called_once()
+    resolver.assert_called_once_with(dns_hostname, 8443, flags=socket.AI_CANONNAME)
     assert [call.args[0] for call in dial.call_args_list] == [(ipv6, 8443), (ipv4, 8443)]
     tls.assert_called_once()
     assert tls.call_args.kwargs["server_hostname"] == hostname
