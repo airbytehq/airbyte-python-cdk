@@ -10,6 +10,21 @@ import jsonschema
 
 from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
 
+_REFERENCE_KEYWORDS = {"$ref", "$dynamicRef", "$recursiveRef"}
+
+
+def _validate_references_are_local(schema: Any) -> None:
+    if isinstance(schema, Mapping):
+        for key, value in schema.items():
+            if key in _REFERENCE_KEYWORDS and isinstance(value, str) and not value.startswith("#"):
+                raise ValueError(
+                    "External JSON Schema references are not supported; use an in-document fragment instead."
+                )
+            _validate_references_are_local(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            _validate_references_are_local(value)
+
 
 @dataclass
 class ValidateAdheresToSchema(ValidationStrategy):
@@ -32,6 +47,8 @@ class ValidateAdheresToSchema(ValidationStrategy):
                 value = json.loads(value)
             except json.JSONDecodeError as e:
                 raise ValueError(f"Invalid JSON string: {value}") from e
+
+        _validate_references_are_local(self.schema)
 
         try:
             jsonschema.validate(instance=value, schema=self.schema)

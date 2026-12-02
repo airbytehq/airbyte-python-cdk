@@ -128,3 +128,23 @@ class TestValidateAdheresToSchema(TestCase):
         validator = ValidateAdheresToSchema(schema=schema)
 
         validator.validate('{"id": 1, "name": "John Doe"}')
+
+    def test_given_external_schema_reference_when_validate_then_raises_error(self):
+        for reference_keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
+            with self.subTest(reference_keyword=reference_keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={reference_keyword: "https://example.com/schema.json"}
+                )
+
+                with pytest.raises(ValueError, match="External JSON Schema references"):
+                    validator.validate({})
+
+    def test_given_local_schema_reference_when_validate_then_succeeds(self):
+        validator = ValidateAdheresToSchema(
+            schema={
+                "$defs": {"record": {"type": "object", "required": ["id"]}},
+                "$ref": "#/$defs/record",
+            }
+        )
+
+        validator.validate({"id": 1})
