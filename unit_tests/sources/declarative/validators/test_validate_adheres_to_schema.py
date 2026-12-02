@@ -139,6 +139,34 @@ class TestValidateAdheresToSchema(TestCase):
                 with pytest.raises(ValueError, match="External JSON Schema references"):
                     validator.validate({})
 
+    def test_reference_keywords_in_literal_schema_data_are_allowed(self):
+        data = {
+            "$ref": "https://example.invalid/value",
+            "$dynamicRef": "https://example.invalid/value",
+        }
+        for keyword, value in (
+            ("examples", [data]),
+            ("default", data),
+            ("const", data),
+            ("enum", [data]),
+        ):
+            with self.subTest(keyword=keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={"properties": {"default": {keyword: value}}}
+                )
+                validator.validate({"default": data})
+
+    def test_external_references_in_nested_schemas_are_rejected(self):
+        for keyword in ("properties", "$defs"):
+            with self.subTest(keyword=keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={
+                        keyword: {"examples": {"items": {"$ref": "https://example.invalid/schema"}}}
+                    }
+                )
+                with pytest.raises(ValueError, match="External JSON Schema references"):
+                    validator.validate({})
+
     def test_given_local_schema_reference_when_validate_then_succeeds(self):
         validator = ValidateAdheresToSchema(
             schema={
