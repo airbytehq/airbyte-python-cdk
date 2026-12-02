@@ -4,6 +4,7 @@
 import base64
 import hashlib
 import hmac as hmac_lib
+import time
 
 import pytest
 
@@ -136,6 +137,110 @@ def test_regex_search_no_match() -> None:
 def test_regex_replace(expression: str, expected: str) -> None:
     val = interpolation.eval(expression, {})
     assert val == expected
+
+
+@pytest.mark.parametrize(
+    "value, pattern, expected",
+    [
+        pytest.param(
+            "https://example.test/items?updatedAtAfter=2026-12-02T00:00:00Z&limit=50",
+            r"updatedAtAfter=([^&]+)",
+            "2026-12-02T00:00:00Z",
+            id="pardot_query_parameter",
+        ),
+        pytest.param(
+            "https://example.test/items?page=42",
+            r"page=(\d+)",
+            42,
+            id="ubidots_page_number",
+        ),
+        pytest.param(
+            "https://example.test/items?next=abcDEF09~",
+            r"next=([0-9a-fA-F~]+)",
+            "abcDEF09~",
+            id="shortcut_cursor",
+        ),
+        pytest.param(
+            "https://docs.google.com/spreadsheets/d/abcDEF0123456789_-xyz/edit",
+            r"/([-\w]{20,})([/]?)",
+            "abcDEF0123456789_-xyz",
+            id="google_sheets_identifier",
+        ),
+        pytest.param(
+            "https://docs.google.com/spreadsheets/d/abcDEF0123456789_-xyz/edit",
+            r"^(https://.*)",
+            "https://docs.google.com/spreadsheets/d/abcDEF0123456789_-xyz/edit",
+            id="google_sheets_url",
+        ),
+        pytest.param(
+            "SELECT campaign.id, segments.date FROM campaign",
+            r"(?i)(\bSELECT\b[\s\S]*?segments\.date[\s\S]*?\bFROM\b)",
+            "SELECT campaign.id, segments.date FROM",
+            id="google_ads_multiline_query",
+        ),
+        pytest.param(
+            "SELECT campaign.id FROM campaign ORDER BY segments.date DESC",
+            r"(?i)(\bORDER\s+BY\b[\s\S]*?segments\.date)",
+            "ORDER BY segments.date",
+            id="google_ads_order_by",
+        ),
+        pytest.param(
+            "SELECT click_view.gclid FROM click_view",
+            r"(?i)(\bFROM\s+click_view\b)",
+            "FROM click_view",
+            id="google_ads_click_view",
+        ),
+        pytest.param(
+            "https://api.calendly.test/scheduled_events/event-123",
+            r"\/([a-zA-Z0-9-]*)$",
+            "event-123",
+            id="calendly_uri",
+        ),
+        pytest.param(
+            "https://graph.test/items?$skiptoken=opaque%2Bvalue&limit=50",
+            r"\$skiptoken=([^&]+)",
+            "opaque%2Bvalue",
+            id="microsoft_skiptoken",
+        ),
+        pytest.param(
+            "<https://api.test/items?endingBefore=cursor123&limit=50>; rel=next",
+            r"endingBefore=([^&]+)",
+            "cursor123",
+            id="cisco_meraki_link_header",
+        ),
+        pytest.param(
+            "<https://api.test/items?endingBefore=cursor123>; rel=next",
+            r"rel=next",
+            None,
+            id="cisco_meraki_group_less_search",
+        ),
+    ],
+)
+def test_regex_search_supports_connector_pattern_forms(
+    value: str, pattern: str, expected: object
+) -> None:
+    result = interpolation.eval(
+        "{{ value | regex_search(pattern) }}", config={}, value=value, pattern=pattern
+    )
+
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        pytest.param("{{ value | regex_search('(a|aa)+$') }}", id="regex_search"),
+        pytest.param("{{ value | regex_replace('(a|aa)+$', 'replacement') }}", id="regex_replace"),
+    ],
+)
+def test_regex_filters_stop_catastrophic_backtracking(expression: str) -> None:
+    value = "a" * 100 + "!"
+
+    started = time.perf_counter()
+    with pytest.raises(ValueError, match="Regex operation exceeded"):
+        interpolation.eval(expression, config={}, value=value)
+
+    assert time.perf_counter() - started < 1.0
 
 
 def test_hmac_sha256_default() -> None:

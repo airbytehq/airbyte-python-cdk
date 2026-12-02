@@ -6,8 +6,12 @@ import base64
 import hashlib
 import hmac as hmac_lib
 import json
-import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, cast
+
+import regex as regex_lib
+
+_REGEX_TIMEOUT_SECONDS = 0.1
+_REGEX_TIMEOUT_MESSAGE = "Regex operation exceeded the maximum execution time."
 
 
 def hash(value: Any, hash_type: str = "md5", salt: Optional[str] = None) -> str:
@@ -130,9 +134,14 @@ def regex_search(value: str, regex: str) -> str:
     """
     Match a regular expression against a string and return the first match group if it exists.
     """
-    match = re.search(regex, value)
+    try:
+        match = regex_lib.search(
+            regex, value, flags=regex_lib.VERSION0, timeout=_REGEX_TIMEOUT_SECONDS
+        )
+    except TimeoutError as exc:
+        raise ValueError(_REGEX_TIMEOUT_MESSAGE) from exc
     if match and len(match.groups()) > 0:
-        return match.group(1)
+        return cast(str, match.group(1))
     return ""
 
 
@@ -140,7 +149,19 @@ def regex_replace(value: str, regex: str, replacement: str) -> str:
     """
     Replace all occurrences of a regular expression pattern in a string.
     """
-    return re.sub(regex, replacement, value)
+    try:
+        return cast(
+            str,
+            regex_lib.sub(
+                regex,
+                replacement,
+                value,
+                flags=regex_lib.VERSION0,
+                timeout=_REGEX_TIMEOUT_SECONDS,
+            ),
+        )
+    except TimeoutError as exc:
+        raise ValueError(_REGEX_TIMEOUT_MESSAGE) from exc
 
 
 def hmac(value: Any, key: str, hash_type: str = "sha256") -> str:
