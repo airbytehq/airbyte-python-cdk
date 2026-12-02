@@ -9,6 +9,7 @@ from typing import Any, Mapping
 import jsonschema
 
 from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
+from airbyte_cdk.sources.utils.schema_helpers import NO_EXTERNAL_SCHEMA_RETRIEVAL
 
 _REFERENCE_KEYWORDS = {"$ref", "$dynamicRef", "$recursiveRef"}
 
@@ -51,6 +52,8 @@ class ValidateAdheresToSchema(ValidationStrategy):
         _validate_references_are_local(self.schema)
 
         try:
-            jsonschema.validate(instance=value, schema=self.schema)
+            jsonschema.validate(
+                instance=value, schema=self.schema, registry=NO_EXTERNAL_SCHEMA_RETRIEVAL
+            )
         except jsonschema.ValidationError as e:
             raise ValueError(f"JSON schema validation error: {e.message}")

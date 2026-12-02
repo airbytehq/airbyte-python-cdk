@@ -96,6 +96,7 @@ from airbyte_cdk.sources.message.repository import InMemoryMessageRepository
 from airbyte_cdk.sources.streams.concurrent.abstract_stream import AbstractStream
 from airbyte_cdk.sources.streams.concurrent.default_stream import DefaultStream
 from airbyte_cdk.sources.streams.concurrent.partitions.types import QueueItem
+from airbyte_cdk.sources.utils.schema_helpers import NO_EXTERNAL_SCHEMA_RETRIEVAL
 from airbyte_cdk.sources.utils.slice_logger import (
     AlwaysLogSliceLogger,
     DebugSliceLogger,
@@ -149,7 +150,9 @@ def validate_manifest(manifest: Mapping[str, Any], schema: Mapping[str, Any]) ->
     """
     validator_class = validator_for(schema)
     try:
-        error = best_match(validator_class(schema).iter_errors(manifest))
+        error = best_match(
+            validator_class(schema, registry=NO_EXTERNAL_SCHEMA_RETRIEVAL).iter_errors(manifest)
+        )
         if error is not None:
             raise error
     except ValidationError as e:
