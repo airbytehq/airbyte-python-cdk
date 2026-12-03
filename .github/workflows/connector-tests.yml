@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Checkout Airbyte
         if: github.event_name != 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
       - id: changes
         uses: dorny/paths-filter@v3.0.2
         with:

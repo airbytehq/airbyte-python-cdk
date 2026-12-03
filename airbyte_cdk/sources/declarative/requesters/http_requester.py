@@ -74,6 +74,7 @@ class HttpRequester(Requester):
     _exit_on_rate_limit: bool = False
     stream_response: bool = False
     decoder: Decoder = field(default_factory=lambda: JsonDecoder(parameters={}))
+    restrict_redirects_to_same_origin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self, parameters: Mapping[str, Any]) -> None:
         self._url = InterpolatedString.create(
@@ -127,6 +128,7 @@ class HttpRequester(Requester):
             ),
             use_tcp_keepalive=self.use_tcp_keepalive,
             deadline=self.request_deadline,
+            restrict_redirects_to_same_origin=self.restrict_redirects_to_same_origin,
         )
 
     @property
