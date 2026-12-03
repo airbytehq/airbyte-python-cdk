@@ -27,9 +27,6 @@ jobs:
           permission: write
 
           commands: |
-            autofix
-            poetry-lock
-            poe
             prerelease
 
           # Notes regarding static-args:
