@@ -132,6 +132,16 @@ def test_regex_search_no_match() -> None:
             "ccc bbb ccc",
             id="multiple_occurrences",
         ),
+        pytest.param(
+            "{{ 'https://user:password@example.test/path' | regex_replace('(?i)(?<=^https://)[^/?#]*@|(?<=^http:/{2})[^/?#]*@', '') }}",
+            "https://example.test/path",
+            id="customer_io_lookbehind",
+        ),
+        pytest.param(
+            "{{ 'page.token=abc%3D' | regex_replace('%3[Dd]', '=') }}",
+            "page.token=abc=",
+            id="reddit_ads_character_class",
+        ),
     ],
 )
 def test_regex_replace(expression: str, expected: str) -> None:
@@ -214,6 +224,24 @@ def test_regex_replace(expression: str, expected: str) -> None:
             None,
             id="cisco_meraki_group_less_search",
         ),
+        pytest.param(
+            "missing r_ads and rw_ads scopes",
+            r"(?<![a-zA-Z0-9_])((?:r|rw)_[a-z_]{1,60})(?![a-zA-Z0-9_])",
+            "r_ads",
+            id="linkedin_lookarounds",
+        ),
+        pytest.param(
+            "Issues are disabled for this repository",
+            r"(?i)\b(issues|projects|discussions) (?:are|is) disabled\b",
+            "Issues",
+            id="github_inline_flag_and_noncapturing_group",
+        ),
+        pytest.param(
+            "airbytehq/airbyte",
+            r"^((airbytehq/.*)|(acme/data-.*))$",
+            "airbytehq/airbyte",
+            id="github_dynamically_constructed_alternation",
+        ),
     ],
 )
 def test_regex_search_supports_connector_pattern_forms(
@@ -224,6 +252,56 @@ def test_regex_search_supports_connector_pattern_forms(
     )
 
     assert result == expected
+
+
+CURRENT_CONNECTOR_SEARCH_PATTERNS = (
+    r"\/([a-zA-Z0-9-]*)$",
+    r"endingBefore=([^&]+)",
+    r"rel=next",
+    r"cursor=([^&]+)",
+    r"(?i)\b(issues|projects|discussions) (?:are|is) disabled\b",
+    r"/attempts/([0-9]+)(?:[/?#]|$)",
+    r"/repos/([^/]+/[^/]+)/",
+    r"[?&]page=([0-9]+)",
+    r"^(.*[*].*)$",
+    r"^([^*]+)$",
+    r"^([^/]+)/[^/]*[*]",
+    r"Retry after (\S+Z)",
+    r"(?i)(\bFROM\s+click_view\b)",
+    r"(?i)(\bORDER\s+BY\b[\s\S]*?segments\.date)",
+    r"(?i)(\bSELECT\b[\s\S]*?segments\.date[\s\S]*?\bFROM\b)",
+    r"(?<![a-zA-Z0-9_])((?:r|rw)_[a-z_]{1,60})(?![a-zA-Z0-9_])",
+    r"(?<![a-zA-Z0-9_])((?:r|rw|w)_[a-z_]{1,60})(?![a-zA-Z0-9_])",
+    r"\$skiptoken=([^&]+)",
+    r"[?&]token=([^&]+)",
+    r"ad_accounts/([^/]+)/reports",
+    r"createdAtAfter=([^&]+)",
+    r"next=([0-9a-fA-F~]+)",
+    r"[?&]cursor=([^&]+)",
+    r"page=(\d+)",
+    r"^(https://[a-z0-9-]+\.onuptick\.com)/?$",
+    r"sentAtAfter=([^&]+)",
+    r"updatedAtAfter=([^&]+)",
+)
+
+CURRENT_CONNECTOR_REPLACE_PATTERNS = (
+    r"(?i)(?<=^https://)[^/?#]*@|(?<=^http:/{2})[^/?#]*@",
+    r"%3[Dd]",
+)
+
+
+@pytest.mark.parametrize("pattern", CURRENT_CONNECTOR_SEARCH_PATTERNS)
+def test_regex_search_compiles_current_connector_patterns(pattern: str) -> None:
+    interpolation.eval("{{ value | regex_search(pattern) }}", config={}, value="", pattern=pattern)
+
+
+@pytest.mark.parametrize("pattern", CURRENT_CONNECTOR_REPLACE_PATTERNS)
+def test_regex_replace_compiles_current_connector_patterns(pattern: str) -> None:
+    result = interpolation.eval(
+        "{{ value | regex_replace(pattern, '') }}", config={}, value="", pattern=pattern
+    )
+
+    assert result is None
 
 
 @pytest.mark.parametrize(

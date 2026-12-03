@@ -59,7 +59,7 @@ PyYAML = "^6.0.1"
 rapidfuzz = "^3.10.1" # TODO: Remove if unused
 requests = "*"
 requests_cache = "*"
-regex = ">=2024.9.11"
+regex = ">=2026.9.29"  # Timeout support with wheels across the CDK's Python 3.11-3.14 range
 rich = "*"  # Use whichever version meets other constraints
 rich-click = "^1.8.8"
 typing-extensions = "*"  # Transitive dependency used directly in code
