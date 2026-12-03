@@ -1265,6 +1265,22 @@ marshmallow = ">=3.18.0,<4.0.0"
 typing-inspect = ">=0.4.0,<1"
 
 [[package]]
+name = "datadog"
+version = "0.52.2"
+description = "The Datadog Python library"
+optional = true
+python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,!=3.6.*,>=2.7"
+groups = ["main"]
+markers = "extra == \"manifest-server\""
+files = [
+    {file = "datadog-0.52.2-py2.py3-none-any.whl", hash = "sha256:60fcc90ee7be3b767af878de4d5a6774a80c386cde1f15e900e66e42d2c6aaf9"},
+    {file = "datadog-0.52.2.tar.gz", hash = "sha256:a74b1704ce37f3d9a0c36b1a87127c45032171726a01960bd210a549f1400849"},
+]
+
+[package.dependencies]
+requests = ">=2.6.0"
+
+[[package]]
 name = "dateparser"
 version = "1.2.2"
 description = "Date parsing library designed to parse dates from HTML pages"
@@ -7804,11 +7820,11 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [extras]
 dev = ["pytest"]
 file-based = ["avro", "fastavro", "markdown", "openpyxl", "pdf2image", "pdfminer.six", "pillow", "pyarrow", "pytesseract", "python-calamine", "python-snappy", "unstructured", "unstructured.pytesseract"]
-manifest-server = ["ddtrace", "fastapi", "uvicorn"]
+manifest-server = ["datadog", "ddtrace", "fastapi", "uvicorn"]
 sql = ["sqlalchemy"]
 vector-db-based = ["cohere", "langchain_community", "langchain_core", "langchain_text_splitters", "openai", "pillow", "tiktoken"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "c340d45c8ba1f2fe25c823fda414083affbdb6cc39b843c37c42d5672910dd53"
+content-hash = "e40f7812ed14f50282d1cd5c19a38880c0aaeeb3ef6844de39d5fdb697364bf3"
