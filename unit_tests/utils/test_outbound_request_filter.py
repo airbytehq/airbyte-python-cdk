@@ -5,7 +5,8 @@ from unittest.mock import Mock
 import pytest
 import requests_mock
 from requests import PreparedRequest, Response, Session
-from requests.exceptions import InvalidURL
+from requests.exceptions import InvalidURL, ProxyError
+from urllib3.util import connection
 
 from airbyte_cdk.utils.outbound_request_filter import (
     BlockedDestination,
@@ -21,11 +22,13 @@ from airbyte_cdk.utils.outbound_request_filter import (
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 _ORIGINAL_SESSION_SEND = Session.send
+_ORIGINAL_CREATE_CONNECTION = connection.create_connection
 
 
 @pytest.fixture(autouse=True)
 def reset_process_filter(monkeypatch):
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
+    monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
     _reset_request_filter_policy_for_testing()
     yield
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
@@ -417,6 +420,49 @@ def test_redirect_destination_is_revalidated(mocker):
     assert exc_info.value.internal_message
     assert "mcp.airbyte.com" in exc_info.value.internal_message
     assert [request.url for request in adapter.request_history] == ["https://allowed.example/start"]
+
+
+@pytest.mark.parametrize("trailing_dot", ["", "."])
+def test_https_connection_uses_validated_addresses_and_original_tls_hostname(mocker, trailing_dot):
+    hostname = "target.example"
+    dns_hostname = hostname + trailing_dot
+    ipv6 = "2001:4860:4860::8888"
+    ipv4 = "8.8.8.8"
+    resolver = mocker.patch.object(socket, "getaddrinfo", return_value=_address_info(ipv6, ipv4))
+
+    def dial_address(address, *args, **kwargs):
+        if address[0] == ipv6:
+            raise OSError("unreachable")
+        return Mock()
+
+    dial = mocker.patch.object(connection, "create_connection", side_effect=dial_address)
+    tls = mocker.patch(
+        "urllib3.connection._ssl_wrap_socket_and_match_hostname",
+        side_effect=RuntimeError("Reached TLS setup"),
+    )
+    init_internal_request_filter()
+
+    with Session() as session, pytest.raises(RuntimeError, match="Reached TLS setup"):
+        session.trust_env = False
+        session.get(f"https://{dns_hostname}:8443/")
+
+    resolver.assert_called_once_with(dns_hostname, 8443, flags=socket.AI_CANONNAME)
+    assert [call.args[0] for call in dial.call_args_list] == [(ipv6, 8443), (ipv4, 8443)]
+    tls.assert_called_once()
+    assert tls.call_args.kwargs["server_hostname"] == hostname
+    assert tls.call_args.kwargs["cert_reqs"] == "CERT_REQUIRED"
+
+
+def test_proxy_routes_are_rejected_before_connecting(mocker):
+    mocker.patch.object(socket, "getaddrinfo", return_value=_address_info("8.8.8.8"))
+    dial = mocker.patch.object(connection, "create_connection")
+    init_internal_request_filter()
+
+    with Session() as session, pytest.raises(ProxyError):
+        session.trust_env = False
+        session.get("https://target.example/", proxies={"https": "https://proxy.example:8443"})
+
+    dial.assert_not_called()
 
 
 def test_filter_installation_is_idempotent(mocker):
