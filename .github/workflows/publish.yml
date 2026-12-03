@@ -1,7 +1,7 @@
 # This workflow builds the python package.
 
-# When from from a release tags or a workflow dispatch, it also publishes to PyPI and DockerHub along
-# with bumping the Connector Builder pinned version.
+# When run from a release tag or a workflow dispatch, it also publishes to PyPI and DockerHub.
+# airbyte-platform-internal picks up new releases for the Connector Builder on its own.
 # Note: We may want to rename this file at some point. However, if we rename the workflow file name,
 # we have to also update the Trusted Publisher settings on PyPI.
 
@@ -44,11 +44,6 @@ on:
         type: boolean
         required: true
         default: true
-      update_connector_builder:
-        description: "Update Connector Builder. If true, the workflow will create a PR to bump the CDK version used by Connector Builder."
-        type: boolean
-        required: true
-        default: false
 
 jobs:
   build:
@@ -225,9 +220,7 @@ jobs:
       (github.event_name == 'push' &&
        startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' &&
-       (github.event.inputs.publish_to_pypi == 'true' ||
-        github.event.inputs.update_connector_builder == 'true'
-      ))
+       github.event.inputs.publish_to_pypi == 'true')
     env:
       VERSION: ${{ needs.build.outputs.VERSION }}
       IS_PRERELEASE: ${{ needs.build.outputs.IS_PRERELEASE }}
@@ -443,138 +436,9 @@ jobs:
           tags: |
             airbyte/manifest-server:latest
 
-  update-connector-builder:
-    # Create a PR against the Builder, to update the CDK version that it uses.
-    # In the future, Builder may use the SDM docker image instead of the Python CDK package.
-    name: Bump Connector Builder CDK version
-    environment:
-      name: Connector Builder
-      url: https://github.com/airbytehq/airbyte-platform-internal/pulls?q=is%3Apr+automatic-cdk-release+
-    needs:
-      - build
-      - publish_manifest_server
-    if: >
-      (github.event_name == 'push' &&
-       needs.build.outputs.IS_PRERELEASE == 'false' &&
-       startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' &&
-       github.event.inputs.update_connector_builder == 'true')
-    env:
-      VERSION: ${{ needs.build.outputs.VERSION }}
-      IS_PRERELEASE: ${{ needs.build.outputs.IS_PRERELEASE }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Authenticate as GitHub App
-        uses: actions/create-github-app-token@v2.2.2
-        id: get-app-token
-        with:
-          owner: "airbytehq"
-          repositories: "airbyte-platform-internal"
-          app-id: ${{ secrets.OCTAVIA_BOT_APP_ID }}
-          private-key: ${{ secrets.OCTAVIA_BOT_PRIVATE_KEY }}
-      - name: Checkout Airbyte Platform Internal
-        uses: actions/checkout@v4.4.0
-        with:
-          repository: airbytehq/airbyte-platform-internal
-          token: ${{ steps.get-app-token.outputs.token }}
-      - name: Update Builder's CDK version to ${{ env.VERSION }}
-        # The manifest-server Docker image already includes the CDK version.
-        # We just need to update the image tag in the Helm values file.
-        run: |
-          set -euo pipefail
-          VALUES_FILE="oss/charts/v2/airbyte/values.yaml"
-          # Get the current manifest-server tag from the values.yaml file
-          PREVIOUS_VERSION=$(grep -A15 "^manifestServer:" "$VALUES_FILE" | grep -A4 "image:" | grep "tag:" | awk '{print $2}')
-          echo "Previous version: ${PREVIOUS_VERSION}"
-          echo "New version: ${VERSION}"
-          # Update the manifest-server tag in the Helm values file (preserves formatting)
-          sed -i "/^manifestServer:/,/^[a-zA-Z]/ s/tag: ${PREVIOUS_VERSION}/tag: ${VERSION}/" "$VALUES_FILE"
-          # Also update the CDK version in the manifest-server-api build file
-          sed -i "s/refs\/tags\/v${PREVIOUS_VERSION}/refs\/tags\/v${VERSION}/g" "oss/airbyte-api/manifest-server-api/build.gradle.kts"
-          echo "${VERSION}" > oss/airbyte-connector-builder-resources/CDK_VERSION
-      - name: Create Pull Request
-        id: create-pull-request
-        uses: peter-evans/create-pull-request@v7.0.11
-        with:
-          token: ${{ steps.get-app-token.outputs.token }}
-          commit-message: "chore: update CDK version following release"
-          title: "chore: update CDK version following release"
-          body: This is an automatically generated PR triggered by a CDK release
-          branch: automatic-cdk-release
-          base: master
-          delete-branch: true
-      - name: Post success to Slack channel dev-connectors-extensibility
-        uses: slackapi/slack-github-action@v3.0.3
-        continue-on-error: true
-        with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
-          webhook-type: incoming-webhook
-          payload: |
-            {
-                "text": "A new version of Python CDK has been released!",
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "Python CDK `v${{ env.VERSION }}` has been <https://github.com/airbytehq/airbyte-python-cdk/releases|released>\n\n"
-                        }
-                    },
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "A PR has also been created for the <${{ steps.create-pull-request.outputs.pull-request-url }}|Connector Builder>\n"
-                        }
-                    },
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "See details on <https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}|GitHub>\n"
-                        }
-                    }
-                ]
-            }
-      - name: Post failure to Slack channel dev-connectors-extensibility
-        if: failure()
-        uses: slackapi/slack-github-action@v3.0.3
-        continue-on-error: true
-        with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
-          webhook-type: incoming-webhook
-          payload: |
-            {
-                "text": ":warning: A new version of Python CDK has been released but Connector Builder hasn't been automatically updated",
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "Python CDK `v${{ env.VERSION }}` has been <https://github.com/airbytehq/airbyte-python-cdk/releases|released>\n\n"
-                        }
-                    },
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": ":warning: Could not automatically create a PR for Connector Builder>\n"
-                        }
-                    },
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "See details on <https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}|GitHub>\n"
-                        }
-                    }
-                ]
-            }
-
   notify-publish-failure:
     # Alert when any part of a tag-triggered release fails. Without this, a failed
-    # `publish_sdm` or `publish_cdk` is only visible as a red job in the Actions run,
-    # and a failed `publish_manifest_server` skips the Builder job and its Slack message.
+    # `publish_sdm` or `publish_cdk` is only visible as a red job in the Actions run.
     # Prereleases (workflow_dispatch) are excluded, since whoever starts one is watching it.
     name: Alert on Slack if a release publish job failed
     needs:
