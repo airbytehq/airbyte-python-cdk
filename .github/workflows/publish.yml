@@ -102,7 +102,7 @@ jobs:
         continue-on-error: true
         uses: slackapi/slack-github-action@v3.0.3
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_PRERELEASE_APPROVALS }}
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
           webhook-type: incoming-webhook
           payload: |
             {
@@ -495,14 +495,11 @@ jobs:
           base: master
           delete-branch: true
       - name: Post success to Slack channel dev-connectors-extensibility
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": "A new version of Python CDK has been released!",
@@ -532,14 +529,11 @@ jobs:
             }
       - name: Post failure to Slack channel dev-connectors-extensibility
         if: failure()
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": ":warning: A new version of Python CDK has been released but Connector Builder hasn't been automatically updated",
@@ -615,14 +609,11 @@ jobs:
           echo "NOT_RUN_JOBS=${NOT_RUN_JOBS:-none}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Post publish failure to Slack channel dev-connectors-extensibility
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": ":rotating_light: Python CDK release `${{ needs.build.outputs.VERSION || github.ref_name }}` failed to publish: ${{ steps.summary.outputs.FAILED_JOBS }}",

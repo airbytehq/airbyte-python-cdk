@@ -20,7 +20,6 @@ workflows:
         - 'mtkennerly/dunamai-action@v1.3.0'
         - 'peter-evans/create-pull-request@v7.0.11'
         - 'pypa/gh-action-pypi-publish@v1.12.4'
-        - 'slackapi/slack-github-action@v1.23.0'
         - 'slackapi/slack-github-action@v3.0.3'
         - 'svenstaro/upload-release-action@2.11.5'
 dependencies:
@@ -133,11 +132,6 @@ dependencies:
         repo_id: 178055147
         uses:
             - 'actions/setup-python@v5'
-    'slackapi/slack-github-action@v1.23.0':
-        ref: 'v1.23.0'
-        commit: 'sha1-007b2c3c751a190b6f0f040e47ed024deaa72844'
-        owner_id: 6962987
-        repo_id: 306439799
     'slackapi/slack-github-action@v3.0.3':
         ref: 'v3.0.3'
         commit: 'sha1-45a88b9581bfab2566dc881e2cd66d334e621e2c'
