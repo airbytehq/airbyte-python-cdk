@@ -189,6 +189,9 @@ jobs:
       )
     runs-on: ubuntu-24.04
     needs: [build]
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: DockerHub
       url: https://hub.docker.com/r/airbyte/source-declarative-manifest/tags
@@ -214,11 +217,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Get Docker Hub OIDC token
+        id: docker-hub-oidc
+        uses: docker/oidc-action@96ba694c64860c7209bcd1ede7d698c71564ef78 # v1.2.0
+        with:
+          connection-id: ${{ vars.DOCKER_HUB_OIDC_CDK_PUBLISHING_CONNECTION_ID }}
+          expires-in: 21600
+
       - name: Login to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+          username: airbyte
+          password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
         if: env.VERSION != ''
@@ -270,6 +280,9 @@ jobs:
       )
     runs-on: ubuntu-24.04
     needs: [build]
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: DockerHub
       url: https://hub.docker.com/r/airbyte/manifest-server/tags
@@ -295,11 +308,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Get Docker Hub OIDC token
+        id: docker-hub-oidc
+        uses: docker/oidc-action@96ba694c64860c7209bcd1ede7d698c71564ef78 # v1.2.0
+        with:
+          connection-id: ${{ vars.DOCKER_HUB_OIDC_CDK_PUBLISHING_CONNECTION_ID }}
+          expires-in: 21600
+
       - name: Login to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+          username: airbyte
+          password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
         if: env.VERSION != ''
