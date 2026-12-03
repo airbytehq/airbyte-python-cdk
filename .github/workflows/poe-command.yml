@@ -16,8 +16,6 @@ permissions:
 
 jobs:
   run-poe-command:
-    env:
-      GCP_GSM_CREDENTIALS: ${{ secrets.GCP_GSM_CREDENTIALS }}
     runs-on: ubuntu-latest
     steps:
       - name: Check that the pr and comment-id inputs are numbers
