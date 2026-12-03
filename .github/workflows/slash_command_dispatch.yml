@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Slash Command Dispatch
         id: dispatch
-        uses: peter-evans/slash-command-dispatch@v4
+        uses: peter-evans/slash-command-dispatch@v5.0.2
         with:
           repository: ${{ github.repository }}
           token: ${{ github.token }}
@@ -42,7 +42,7 @@ jobs:
 
       - name: Edit comment with error message
         if: steps.dispatch.outputs.error-message
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ github.event.comment.id }}
           body: |

@@ -64,7 +64,7 @@ jobs:
       - name: Append comment with job run link
         if: github.event.inputs.comment-id
         id: first-comment-action
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ github.event.inputs.comment-id }}
           issue-number: ${{ github.event.inputs.pr }}
@@ -79,7 +79,7 @@ jobs:
 
       - name: Trigger publish workflow
         id: trigger-publish
-        uses: the-actions-org/workflow-dispatch@v4
+        uses: the-actions-org/workflow-dispatch@v4.0.0
         with:
           workflow: publish.yml
           token: ${{ github.token }}
@@ -96,7 +96,7 @@ jobs:
 
       - name: Append success comment
         if: github.event.inputs.comment-id
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ steps.first-comment-action.outputs.comment-id }}
           reactions: hooray
@@ -107,7 +107,7 @@ jobs:
 
       - name: Append failure comment
         if: failure() && github.event.inputs.comment-id
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ steps.first-comment-action.outputs.comment-id }}
           reactions: confused
