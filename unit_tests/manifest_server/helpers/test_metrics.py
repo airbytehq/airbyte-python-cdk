@@ -3,6 +3,36 @@ from types import SimpleNamespace
 from airbyte_cdk.manifest_server.helpers import metrics as manifest_metrics
 
 
+def test_deployment_tags_fall_back_to_deployment_environment(monkeypatch):
+    monkeypatch.delenv("DD_ENV", raising=False)
+    monkeypatch.setenv("DEPLOYMENT_ENV", "prod")
+    monkeypatch.setenv("DD_SERVICE", "airbyte-manifest-server")
+
+    assert manifest_metrics._constant_tags() == [
+        "env:prod",
+        "service:airbyte-manifest-server",
+    ]
+
+
+def test_deployment_tags_prefer_datadog_environment(monkeypatch):
+    monkeypatch.setenv("DD_ENV", "canary")
+    monkeypatch.setenv("DEPLOYMENT_ENV", "prod")
+    monkeypatch.setenv("DD_SERVICE", "airbyte-manifest-server")
+
+    assert manifest_metrics._constant_tags() == [
+        "env:canary",
+        "service:airbyte-manifest-server",
+    ]
+
+
+def test_deployment_tags_omit_environment_when_neither_variable_exists(monkeypatch):
+    monkeypatch.delenv("DD_ENV", raising=False)
+    monkeypatch.delenv("DEPLOYMENT_ENV", raising=False)
+    monkeypatch.setenv("DD_SERVICE", "airbyte-manifest-server")
+
+    assert manifest_metrics._constant_tags() == ["service:airbyte-manifest-server"]
+
+
 def test_metric_is_a_noop_without_a_configured_agent(monkeypatch):
     def fail_import(_module):
         raise AssertionError("Datadog should not be imported")

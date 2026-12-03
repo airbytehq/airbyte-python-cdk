@@ -18,6 +18,15 @@ ADMISSION_REJECTED = "airbyte.manifest_server.admission_rejected"
 _KNOWN_SIGNAL_NAMES = frozenset({"sigkill", "sigterm", "sigsegv", "sigabrt"})
 
 
+def _constant_tags() -> list[str]:
+    tags = []
+    if environment := os.getenv("DD_ENV") or os.getenv("DEPLOYMENT_ENV"):
+        tags.append(f"env:{environment}")
+    if service := os.getenv("DD_SERVICE"):
+        tags.append(f"service:{service}")
+    return tags
+
+
 @cache
 def _get_client() -> Any | None:
     host = os.getenv("DD_AGENT_HOST")
@@ -26,16 +35,11 @@ def _get_client() -> Any | None:
 
     port = int(os.getenv("DD_DOGSTATSD_PORT", "8125"))
     # Monitors filter on these deployment tags, so do not rely on origin enrichment.
-    constant_tags = [
-        f"{tag}:{value}"
-        for tag, environment_variable in (("env", "DD_ENV"), ("service", "DD_SERVICE"))
-        if (value := os.getenv(environment_variable))
-    ]
     dogstatsd = importlib.import_module("datadog")
     return dogstatsd.DogStatsd(
         host=host,
         port=port,
-        constant_tags=constant_tags,
+        constant_tags=_constant_tags(),
         disable_telemetry=True,
     )
 
