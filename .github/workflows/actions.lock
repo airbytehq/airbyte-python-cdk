@@ -4,7 +4,6 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/prerelease-command.yml':
-        - 'actions/create-github-app-token@v2.2.2'
         - 'peter-evans/create-or-update-comment@v4.0.0'
         - 'the-actions-org/workflow-dispatch@v4.0.0'
     '.github/workflows/publish.yml':

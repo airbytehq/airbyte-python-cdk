@@ -2,6 +2,7 @@ name: On-Demand Prerelease
 
 # Minimal permissions for security (addresses GitHub Advanced Security feedback)
 permissions:
+  actions: write
   contents: read
   pull-requests: write
   issues: write
@@ -23,15 +24,6 @@ jobs:
     name: Trigger Prerelease Publish
     runs-on: ubuntu-24.04
     steps:
-      - name: Authenticate as GitHub App
-        uses: actions/create-github-app-token@v2.2.2
-        id: get-app-token
-        with:
-          owner: "airbytehq"
-          repositories: "airbyte-python-cdk"
-          app-id: ${{ secrets.OCTAVIA_BOT_APP_ID }}
-          private-key: ${{ secrets.OCTAVIA_BOT_PRIVATE_KEY }}
-
       - name: Create URL to the run output
         id: vars
         run: echo "run-url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> $GITHUB_OUTPUT
@@ -57,7 +49,7 @@ jobs:
           echo "PR branch: ${HEAD_REF} from ${HEAD_REPO}"
         env:
           EVENT_INPUTS_PR: ${{ github.event.inputs.pr }}
-          GH_TOKEN: ${{ steps.get-app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
 
       - name: Check that PR is from this repository (not a fork)
         if: steps.pr-info.outputs.head-repo != github.repository
@@ -90,7 +82,7 @@ jobs:
         uses: the-actions-org/workflow-dispatch@v4.0.0
         with:
           workflow: publish.yml
-          token: ${{ steps.get-app-token.outputs.token }}
+          token: ${{ github.token }}
           ref: main
           wait-for-completion: true
           display-workflow-run-url: false

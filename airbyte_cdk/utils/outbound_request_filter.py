@@ -9,6 +9,7 @@ import os
 import socket
 import threading
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, FrozenSet, Iterable, Literal, NoReturn, Tuple, cast
@@ -18,6 +19,8 @@ import dns.exception
 import dns.resolver
 import requests
 from requests import PreparedRequest, Response, Session
+from requests.utils import resolve_proxies, select_proxy
+from urllib3.util import connection
 
 from airbyte_cdk.models import FailureType
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
@@ -82,8 +85,17 @@ class OutboundRequestPolicy:
         )
 
 
+@dataclass(frozen=True)
+class _ValidatedDestination:
+    hostname: str
+    addresses: tuple[str, ...]
+
+
 _ACTIVE_POLICY = OutboundRequestPolicy()
 _DENY_OBSERVER: DenyObserver | None = None
+_VALIDATED_DESTINATION: ContextVar[_ValidatedDestination | None] = ContextVar(
+    "_VALIDATED_DESTINATION", default=None
+)
 
 
 def cloud_outbound_request_policy(
@@ -126,6 +138,7 @@ def init_internal_request_filter(
             _DENY_OBSERVER = deny_observer
         _ACTIVE_POLICY = _ACTIVE_POLICY.merge(policy or OutboundRequestPolicy())
         if not getattr(Session.send, _INTERNAL_REQUEST_FILTER_MARKER, False):
+            _wrap_create_connection()
             _wrap_session_send()
 
 
@@ -134,14 +147,48 @@ def _wrap_session_send() -> None:
 
     @wraps(wrapped_fn)
     def filtered_send(self: Any, request: PreparedRequest, **kwargs: Any) -> Response:
-        _validate_prepared_request(request)
-        return wrapped_fn(self, request, **kwargs)
+        destination = _validate_prepared_request(request)
+        if "proxies" not in kwargs:
+            kwargs["proxies"] = resolve_proxies(request, self.proxies, self.trust_env)
+        if select_proxy(request.url, kwargs["proxies"]):
+            raise requests.exceptions.ProxyError(
+                "The outbound request filter requires a direct connection. Remove the proxy for this endpoint."
+            )
+        token = _VALIDATED_DESTINATION.set(destination)
+        try:
+            return wrapped_fn(self, request, **kwargs)
+        finally:
+            _VALIDATED_DESTINATION.reset(token)
 
     setattr(filtered_send, _INTERNAL_REQUEST_FILTER_MARKER, True)
     Session.send = filtered_send  # type: ignore[method-assign]
 
 
-def _validate_prepared_request(request: PreparedRequest) -> None:
+def _wrap_create_connection() -> None:
+    wrapped_fn = connection.create_connection
+    if getattr(wrapped_fn, _INTERNAL_REQUEST_FILTER_MARKER, False) is True:
+        return
+
+    @wraps(wrapped_fn)
+    def create_connection(address: tuple[str, int], *args: Any, **kwargs: Any) -> socket.socket:
+        destination = _VALIDATED_DESTINATION.get()
+        hostname, port = address
+        if destination is None or _normalize_hostname(hostname.strip("[]")) != destination.hostname:
+            return wrapped_fn(address, *args, **kwargs)
+
+        for index, ip in enumerate(destination.addresses):
+            try:
+                return wrapped_fn((ip, port), *args, **kwargs)
+            except OSError:
+                if index == len(destination.addresses) - 1:
+                    raise
+        raise OSError("No validated addresses for the outbound request")
+
+    setattr(create_connection, _INTERNAL_REQUEST_FILTER_MARKER, True)
+    connection.create_connection = create_connection
+
+
+def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestination:
     parsed_url = urlparse(cast(str, request.url))
     scheme = parsed_url.scheme
 
@@ -175,10 +222,11 @@ def _validate_prepared_request(request: PreparedRequest) -> None:
                 _reject_blocked_hostname(cname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
 
         address_info_entries = socket.getaddrinfo(
-            hostname,
+            raw_hostname,
             parsed_url.port,
             flags=socket.AI_CANONNAME,
         )
+        validated_addresses: dict[str, None] = {}
         for entry in address_info_entries:
             canonical_name = entry[3]
             if canonical_name:
@@ -188,12 +236,12 @@ def _validate_prepared_request(request: PreparedRequest) -> None:
                     scheme=scheme,
                     port=telemetry_port,
                 )
-            _reject_blocked_ip(
-                ipaddress.ip_address(entry[4][0]),
-                _ACTIVE_POLICY,
-                scheme=scheme,
-                port=telemetry_port,
-            )
+            ip = ipaddress.ip_address(entry[4][0])
+            _reject_blocked_ip(ip, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
+            validated_addresses[str(ip)] = None
+        if not validated_addresses:
+            raise socket.gaierror("No addresses found for hostname")
+        return _ValidatedDestination(hostname, tuple(validated_addresses))
     except (socket.gaierror, UnicodeError, ValueError) as exception:
         raise requests.exceptions.InvalidURL(
             f"Invalid URL {parsed_url}: {exception}"
