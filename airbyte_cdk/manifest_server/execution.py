@@ -19,6 +19,11 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
 
 from .helpers.auth import MANIFEST_SERVER_SIGNATURE_SECRET_ENV_VAR, SHARED_SIGNATURE_SECRET_ENV_VAR
+from .helpers.metrics import (
+    record_admission_rejected,
+    record_operation_timeout,
+    record_worker_abnormal_exit,
+)
 from .helpers.security_events import WorkerOperation, normalize_builder_request_id
 
 logger = logging.getLogger("airbyte.manifest-server")
@@ -106,6 +111,7 @@ def run_operation(
 ) -> ResponseT:
     deadline = time.monotonic() + (_check_timeout if operation == "check" else _operation_timeout)
     if not _slots.acquire(blocking=False):
+        record_admission_rejected(operation)
         raise HTTPException(
             status_code=503,
             detail="Manifest Server is busy. Try again shortly.",
@@ -115,6 +121,7 @@ def run_operation(
     try:
         return _run_operation(operation, request, response_type, deadline, builder_request_id)
     except subprocess.TimeoutExpired:
+        record_operation_timeout(operation)
         logger.warning("Manifest operation %s exceeded its execution deadline", operation)
         raise HTTPException(status_code=400, detail=_TIMEOUT_DETAIL) from None
     except (OSError, ValidationError):
@@ -190,6 +197,7 @@ def _run_operation(
                     process.wait()
 
             if exit_code:
+                record_worker_abnormal_exit(operation, exit_code)
                 logger.error("Manifest worker for %s exited with status %s", operation, exit_code)
                 raise HTTPException(
                     status_code=500, detail="Manifest operation failed to complete."

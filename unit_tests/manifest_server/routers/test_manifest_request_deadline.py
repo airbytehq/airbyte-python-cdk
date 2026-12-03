@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from airbyte_cdk.manifest_server import execution
 from airbyte_cdk.manifest_server.app import app
+from airbyte_cdk.manifest_server.helpers import metrics as manifest_metrics
 
 client = TestClient(app)
 MANIFEST = {
@@ -115,11 +116,27 @@ with (
 """
 
 
-def test_full_resolve_uses_supervised_worker():
+class CapturingStatsd:
+    def __init__(self):
+        self.calls = []
+
+    def increment(self, metric, *, tags):
+        self.calls.append((metric, frozenset(tags)))
+
+
+@pytest.fixture
+def metrics_client(monkeypatch):
+    client = CapturingStatsd()
+    monkeypatch.setattr(manifest_metrics, "_get_client", lambda: client)
+    return client
+
+
+def test_full_resolve_uses_supervised_worker(metrics_client):
     response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
 
     assert response.status_code == 200, response.json()
     assert response.json() == {"manifest": MANIFEST}
+    assert metrics_client.calls == []
 
 
 @pytest.mark.parametrize(
@@ -230,7 +247,7 @@ def test_worker_input_rejects_invalid_or_oversized_envelopes(monkeypatch, wire):
         execution.WorkerInput.read(BytesIO(wire))
 
 
-def test_deadline_reaps_worker_cleans_scratch_and_releases_slot(monkeypatch):
+def test_deadline_reaps_worker_cleans_scratch_and_releases_slot(monkeypatch, metrics_client):
     process_factory = subprocess.Popen
     workers = []
 
@@ -264,12 +281,96 @@ def test_deadline_reaps_worker_cleans_scratch_and_releases_slot(monkeypatch):
     monkeypatch.setattr(execution, "_operation_timeout", 10)
     response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
     assert response.status_code == 200, response.json()
+    assert metrics_client.calls == [
+        (
+            manifest_metrics.OPERATION_TIMEOUT,
+            frozenset({"operation:full_resolve"}),
+        )
+    ]
 
 
-def test_busy_server_rejects_work_before_spawning(monkeypatch):
+def test_busy_server_rejects_work_before_spawning(monkeypatch, metrics_client):
     slots = BoundedSemaphore(1)
     slots.acquire()
     monkeypatch.setattr(execution, "_slots", slots)
+
+    response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert metrics_client.calls == [
+        (
+            manifest_metrics.ADMISSION_REJECTED,
+            frozenset({"operation:full_resolve", "reason:busy"}),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "worker_script,termination,signal_tag",
+    [
+        ("raise SystemExit(7)", "exit", "none"),
+        ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", "signal", "sigkill"),
+        ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)", "signal", "sigterm"),
+        ("import os, signal; os.kill(os.getpid(), signal.SIGUSR1)", "signal", "other"),
+    ],
+)
+def test_abnormal_worker_exit_emits_bounded_metric(
+    monkeypatch, metrics_client, worker_script, termination, signal_tag
+):
+    process_factory = subprocess.Popen
+
+    def start_worker(command, **kwargs):
+        return process_factory([sys.executable, "-c", worker_script], **kwargs)
+
+    monkeypatch.setattr(execution.subprocess, "Popen", start_worker)
+
+    response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
+
+    assert response.status_code == 500
+    assert metrics_client.calls == [
+        (
+            manifest_metrics.WORKER_ABNORMAL_EXIT,
+            frozenset(
+                {
+                    "operation:full_resolve",
+                    f"termination:{termination}",
+                    f"signal:{signal_tag}",
+                }
+            ),
+        )
+    ]
+
+
+def test_worker_error_result_does_not_emit_abnormal_exit(monkeypatch, metrics_client):
+    process_factory = subprocess.Popen
+    result = (
+        execution.WorkerResult(status=500, payload="expected failure").model_dump_json().encode()
+    )
+
+    def start_worker(command, **kwargs):
+        result_fd = command[4]
+        script = "import os, sys; os.write(int(sys.argv[1]), " + repr(result) + ")"
+        return process_factory([sys.executable, "-c", script, result_fd], **kwargs)
+
+    monkeypatch.setattr(execution.subprocess, "Popen", start_worker)
+
+    response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "expected failure"
+    assert metrics_client.calls == []
+
+
+def test_metric_submission_failure_does_not_change_response(monkeypatch):
+    class FailingStatsd:
+        def increment(self, metric, *, tags):
+            raise OSError("synthetic metrics failure")
+
+    slots = BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(execution, "_slots", slots)
+    monkeypatch.setattr(manifest_metrics, "_get_client", lambda: FailingStatsd())
 
     response = client.post("/v1/manifest/full_resolve", json={"manifest": MANIFEST, "config": {}})
 

@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Slash Command Dispatch
         id: dispatch
-        uses: peter-evans/slash-command-dispatch@v4.0.0
+        uses: peter-evans/slash-command-dispatch@v5.0.2
         with:
           repository: ${{ github.repository }}
           token: ${{ github.token }}
@@ -27,9 +27,6 @@ jobs:
           permission: write
 
           commands: |
-            autofix
-            poetry-lock
-            poe
             prerelease
 
           # Notes regarding static-args:
