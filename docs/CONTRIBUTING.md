@@ -93,6 +93,10 @@ To generate the documentation, run `poe docs-generate` or to build and open the 
 
 The `docs-generate` Poe task is mapped to the `run()` function of `docs/generate.py`. Documentation pages will be generated in the `docs/generated` folder (ignored by git). You can also download auto-generated API docs for any GitHub push by navigating to the "Summary" tab of the docs generation check in GitHub Actions.
 
+## Pinning GitHub Actions
+
+Workflows reference actions by full version tag (e.g. `actions/checkout@v4.4.0`), and [`.github/workflows/actions.lock`](../.github/workflows/actions.lock) pins each one to a commit SHA. After adding or changing a `uses:` line, run `gh actions-lock` (install with `gh extension install github/gh-actions-lock`) and commit the updated lockfile. The `Verify actions lockfile` check fails otherwise. See [workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
+
 ## Release Management
 
 Please see the [Release Management](./RELEASES.md) guide for information on how to perform releases and pre-releases.
