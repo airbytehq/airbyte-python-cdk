@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Authenticate as GitHub App
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v2.2.2
         id: get-app-token
         with:
           owner: "airbytehq"
@@ -72,7 +72,7 @@ jobs:
       - name: Append comment with job run link
         if: github.event.inputs.comment-id
         id: first-comment-action
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ github.event.inputs.comment-id }}
           issue-number: ${{ github.event.inputs.pr }}
@@ -87,15 +87,16 @@ jobs:
 
       - name: Trigger publish workflow
         id: trigger-publish
-        uses: the-actions-org/workflow-dispatch@v4
+        uses: the-actions-org/workflow-dispatch@v4.0.0
         with:
           workflow: publish.yml
           token: ${{ steps.get-app-token.outputs.token }}
-          ref: ${{ steps.pr-info.outputs.head-ref }}
+          ref: main
           wait-for-completion: true
           display-workflow-run-url: false
           inputs: >-
             {
+              "pr": "${{ github.event.inputs.pr }}",
               "publish_to_pypi": "true",
               "publish_to_dockerhub": "true",
               "publish_manifest_server": "false",
@@ -104,7 +105,7 @@ jobs:
 
       - name: Append success comment
         if: github.event.inputs.comment-id
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ steps.first-comment-action.outputs.comment-id }}
           reactions: hooray
@@ -115,7 +116,7 @@ jobs:
 
       - name: Append failure comment
         if: failure() && github.event.inputs.comment-id
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           comment-id: ${{ steps.first-comment-action.outputs.comment-id }}
           reactions: confused

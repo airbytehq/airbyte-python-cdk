@@ -3,6 +3,10 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/prerelease-command.yml':
+        - 'actions/create-github-app-token@v2.2.2'
+        - 'peter-evans/create-or-update-comment@v4.0.0'
+        - 'the-actions-org/workflow-dispatch@v4.0.0'
     '.github/workflows/publish.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/create-github-app-token@v2.2.2'
@@ -18,6 +22,7 @@ workflows:
         - 'peter-evans/create-pull-request@v7.0.11'
         - 'pypa/gh-action-pypi-publish@v1.12.4'
         - 'slackapi/slack-github-action@v1.23.0'
+        - 'slackapi/slack-github-action@v3.0.3'
         - 'svenstaro/upload-release-action@2.11.5'
 dependencies:
     'actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32':
@@ -112,6 +117,11 @@ dependencies:
         commit: 'sha1-9cd4531c0025990c4b81719270f328f459834d12'
         owner_id: 4934192
         repo_id: 278760349
+    'peter-evans/create-or-update-comment@v4.0.0':
+        ref: 'v4.0.0'
+        commit: 'sha1-71345be0265236311c031f5c7866368bd1eff043'
+        owner_id: 18365890
+        repo_id: 223708643
     'peter-evans/create-pull-request@v7.0.11':
         ref: 'v7.0.11'
         commit: 'sha1-22a9089034f40e5a961c8808d113e2c98fb63676'
@@ -129,8 +139,18 @@ dependencies:
         commit: 'sha1-007b2c3c751a190b6f0f040e47ed024deaa72844'
         owner_id: 6962987
         repo_id: 306439799
+    'slackapi/slack-github-action@v3.0.3':
+        ref: 'v3.0.3'
+        commit: 'sha1-45a88b9581bfab2566dc881e2cd66d334e621e2c'
+        owner_id: 6962987
+        repo_id: 306439799
     'svenstaro/upload-release-action@2.11.5':
         ref: '2.11.5'
         commit: 'sha1-29e53e917877a24fad85510ded594ab3c9ca12de'
         owner_id: 1664
         repo_id: 203697873
+    'the-actions-org/workflow-dispatch@v4.0.0':
+        ref: 'v4.0.0'
+        commit: 'sha1-3133c5d135c7dbe4be4f9793872b6ef331b53bc7'
+        owner_id: 170787373
+        repo_id: 325089456
