@@ -819,6 +819,81 @@ def test_config_update() -> None:
         assert output.record.data["latest_config_update"]
 
 
+@pytest.mark.parametrize(
+    "refresh_token_name, single_use, nested",
+    [("refresh_token", False, False), ("refresh_token", True, False), ("next_token", True, True)],
+)
+def test_oauth_refresh_response_redacts_tokens(
+    requests_mock, refresh_token_name: str, single_use: bool, nested: bool
+) -> None:
+    token_endpoint = "https://oauth.example.com/token"
+    rotated_access_token = "updated-access-token"
+    rotated_refresh_token = 'updated-refresh-"token"'
+    client_secret = "test-client-secret"
+    old_refresh_token = "original-refresh-token"
+    refresh_response = {
+        "access_token": rotated_access_token,
+        refresh_token_name: rotated_refresh_token,
+        "expires_in": 3600,
+    }
+    requests_mock.post(
+        token_endpoint, json={"data": [refresh_response]} if nested else refresh_response
+    )
+    requests_mock.get(f"{_stream_url_base}/v3/marketing/lists", json=MOCK_RESPONSE)
+    config = copy.deepcopy(TEST_READ_CONFIG)
+    config["credentials"] = {
+        "client_id": "test-client",
+        "client_secret": client_secret,
+        "refresh_token": old_refresh_token,
+    }
+    manifest = config["__injected_declarative_manifest"]
+    manifest["spec"]["connection_specification"]["properties"]["credentials"] = {
+        "type": "object",
+        "properties": {
+            "client_id": {"type": "string"},
+            "client_secret": {"type": "string", "airbyte_secret": True},
+            "refresh_token": {"type": "string", "airbyte_secret": True},
+        },
+    }
+    authenticator = {
+        "type": "OAuthAuthenticator",
+        "token_refresh_endpoint": token_endpoint,
+        "client_id": "{{ config.credentials.client_id }}",
+        "client_secret": "{{ config.credentials.client_secret }}",
+        "refresh_token": "{{ config.credentials.refresh_token }}",
+    }
+    if single_use:
+        authenticator["refresh_token_updater"] = {"refresh_token_name": refresh_token_name}
+    manifest["definitions"]["retriever"]["requester"]["authenticator"] = authenticator
+    catalog = ConfiguredAirbyteCatalogSerializer.load(CONFIGURED_CATALOG)
+    limits = TestLimits(max_records=10, max_pages_per_slice=1, max_slices=1)
+    source = create_source(config, limits, catalog)
+
+    output = handle_connector_builder_request(source, "test_read", config, catalog, [], limits)
+
+    data = output.record.data
+    if single_use:
+        assert data["latest_config_update"]["credentials"]["refresh_token"] == rotated_refresh_token
+    else:
+        assert data["latest_config_update"] is None
+    [auth_exchange] = [
+        request for request in data["auxiliary_requests"] if request["type"] == "AUTH"
+    ]
+    expected_response = {
+        "access_token": "****",
+        refresh_token_name: "****",
+        "expires_in": 3600,
+    }
+    assert json.loads(auth_exchange["response"]["body"]) == (
+        {"data": [expected_response]} if nested else expected_response
+    )
+    debug_output = json.dumps(
+        {key: data[key] for key in ("logs", "slices", "auxiliary_requests")}, default=str
+    )
+    for token in (client_secret, old_refresh_token, rotated_access_token, rotated_refresh_token):
+        assert token not in debug_output
+
+
 @patch("traceback.TracebackException.from_exception")
 def test_read_returns_error_response(mock_from_exception):
     class MockDeclarativeStream:

@@ -7,7 +7,7 @@ import re
 import threading
 from abc import abstractmethod
 from datetime import datetime, timedelta
-from json import JSONDecodeError
+from json import JSONDecodeError, dumps
 from typing import Any, List, Mapping, MutableMapping, Optional, Tuple, Union
 
 import backoff
@@ -482,7 +482,7 @@ class AbstractOauth2Authenticator(AuthBase):
                 if token:
                     add_to_secrets(token)
 
-            self._log_response(response)
+            self._log_response(response, response_data=response_json)
 
             return response_json
         except requests.exceptions.RequestException as e:
@@ -683,12 +683,31 @@ class AbstractOauth2Authenticator(AuthBase):
         """
         return _NOOP_MESSAGE_REPOSITORY
 
-    def _log_response(self, response: requests.Response) -> None:
+    @staticmethod
+    def _redact_token_fields(data: Any, token_fields: set[str]) -> Any:
+        if isinstance(data, dict):
+            return {
+                key: (
+                    "****"
+                    if key in token_fields and isinstance(value, str) and value
+                    else AbstractOauth2Authenticator._redact_token_fields(value, token_fields)
+                )
+                for key, value in data.items()
+            }
+        if isinstance(data, list):
+            return [
+                AbstractOauth2Authenticator._redact_token_fields(value, token_fields)
+                for value in data
+            ]
+        return data
+
+    def _log_response(self, response: requests.Response, *, response_data: Any = None) -> None:
         """
         Logs the HTTP response using the message repository if it is available.
 
         Args:
             response (requests.Response): The HTTP response to log.
+            response_data: Parsed JSON from a successful token response.
         """
         if self._message_repository:
             self._message_repository.log_message(
@@ -700,6 +719,16 @@ class AbstractOauth2Authenticator(AuthBase):
                     self._NO_STREAM_NAME,
                     is_auxiliary=True,
                     type="AUTH",
+                    response_body=(
+                        dumps(
+                            self._redact_token_fields(
+                                response_data,
+                                {self.get_access_token_name(), self.get_refresh_token_name()},
+                            )
+                        )
+                        if response_data is not None
+                        else None
+                    ),
                 ),
             )
 
