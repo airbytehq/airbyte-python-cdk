@@ -18,6 +18,8 @@ import requests_cache
 from pyrate_limiter import InMemoryBucket, Limiter, RateItem, TimeClock
 from pyrate_limiter import Rate as PyRateRate
 from pyrate_limiter.exceptions import BucketFullException
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
 
 from airbyte_cdk.models import FailureType
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
@@ -772,6 +774,17 @@ def cap_request_timeout(deadline: float, timeout: Any) -> Tuple[float, float]:
     return split_timeout_within_deadline(remaining_time(deadline), connect, read)
 
 
+def _http_origin(url: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = parse_url(url)
+    except LocationParseError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.host:
+        return None
+    port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+    return parsed.scheme, parsed.host, port
+
+
 class LimiterMixin(MIXIN_BASE):
     """Mixin class that adds rate-limiting behavior to requests."""
 
@@ -779,11 +792,26 @@ class LimiterMixin(MIXIN_BASE):
         self,
         api_budget: AbstractAPIBudget,
         deadline: Optional[float] = None,
+        *,
+        restrict_redirects_to_same_origin: bool = False,
         **kwargs: Any,
     ):
         self._api_budget = api_budget
         self._deadline = deadline
+        self._restrict_redirects_to_same_origin = restrict_redirects_to_same_origin
         super().__init__(**kwargs)  # type: ignore # Base Session doesn't take any kwargs
+
+    def rebuild_auth(
+        self, prepared_request: requests.PreparedRequest, response: requests.Response
+    ) -> None:
+        if self._restrict_redirects_to_same_origin:
+            origin = _http_origin(response.url or "")
+            if origin is None or origin != _http_origin(prepared_request.url or ""):
+                raise AirbyteTracedException(
+                    message="The API redirected the request to a different origin. Configure the requester to use the final endpoint directly.",
+                    failure_type=FailureType.config_error,
+                )
+        super().rebuild_auth(prepared_request, response)
 
     def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
         """Send a request with rate-limiting."""

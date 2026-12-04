@@ -19,6 +19,8 @@ def format_http_message(
     stream_name: Optional[str],
     is_auxiliary: bool | None = None,
     type: Optional[str] = None,
+    *,
+    response_body: str | None = None,
 ) -> LogMessage:
     request_type: str = type if type else "HTTP"
     request = response.request
@@ -36,7 +38,7 @@ def format_http_message(
             },
             "response": {
                 "body": {
-                    "content": response.text,
+                    "content": response.text if response_body is None else response_body,
                 },
                 "headers": dict(response.headers),
                 "status_code": response.status_code,

@@ -3055,6 +3055,7 @@ class ModelToComponentFactory:
             request_deadline=self._builder_request_deadline,
             decoder=decoder,
             stream_response=decoder.is_stream_response() if decoder else False,
+            restrict_redirects_to_same_origin=self._emit_connector_builder_messages,
         )
 
     @staticmethod

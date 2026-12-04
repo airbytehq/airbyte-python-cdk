@@ -48,7 +48,7 @@ jobs:
     steps:
       # Common steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
       - id: changes
         uses: dorny/paths-filter@v3.0.2
         with:
@@ -60,12 +60,12 @@ jobs:
               - 'poetry.lock'
               - 'pyproject.toml'
       - name: Set up Poetry
-        uses: snok/install-poetry@v1
+        uses: snok/install-poetry@v1.4.2
         if: steps.changes.outputs.src == 'true'
         with:
           version: "2.0.1"
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         if: steps.changes.outputs.src == 'true'
         with:
           python-version: ${{ matrix.python-version }}
@@ -96,7 +96,7 @@ jobs:
           poetry run coverage xml -o htmlcov/coverage.xml
 
       - name: Publish Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2
+        uses: EnricoMi/publish-unit-test-result-action@v2.26.0
         if: always() && !cancelled() && steps.changes.outputs.src == 'true' && matrix.python-version == '3.11'
         continue-on-error: true
         with:
@@ -106,7 +106,7 @@ jobs:
             build/test-results/**/*.xml
       - name: Upload coverage to GitHub Artifacts
         if: always() && steps.changes.outputs.src == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: py${{ matrix.python-version }}-${{ matrix.os }}-test-coverage
           path: htmlcov/

@@ -190,6 +190,8 @@ class HttpClient:
         request_timeout: Optional[Union[float, Tuple[Optional[float], Optional[float]]]] = None,
         use_tcp_keepalive: bool = False,
         deadline: Optional[float] = None,
+        *,
+        restrict_redirects_to_same_origin: bool = False,
     ):
         """
         `deadline` is a `time.monotonic()` timestamp. When set, no attempt starts after it, each
@@ -197,6 +199,7 @@ class HttpClient:
         """
         self._name = name
         self._deadline = deadline
+        self._restrict_redirects_to_same_origin = restrict_redirects_to_same_origin
         self._session_manages_deadline = session is None
         self._api_budget: APIBudget = api_budget or APIBudget(policies=[])
         if session:
@@ -277,10 +280,15 @@ class HttpClient:
                 backend=backend,
                 api_budget=self._api_budget,
                 deadline=self._deadline,
+                restrict_redirects_to_same_origin=self._restrict_redirects_to_same_origin,
                 match_headers=True,
             )
         else:
-            return LimiterSession(api_budget=self._api_budget, deadline=self._deadline)
+            return LimiterSession(
+                api_budget=self._api_budget,
+                deadline=self._deadline,
+                restrict_redirects_to_same_origin=self._restrict_redirects_to_same_origin,
+            )
 
     def clear_cache(self) -> None:
         """

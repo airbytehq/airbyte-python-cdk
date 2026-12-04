@@ -12,22 +12,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Set up Poetry
-        uses: snok/install-poetry@v1
+        uses: snok/install-poetry@v1.4.2
         with:
           version: "2.0.1"
 
       - name: Check Poetry lock file is current
         run: poetry check
 
-      - uses: hynek/build-and-inspect-python-package@v2
+      - uses: hynek/build-and-inspect-python-package@v2.18.0
         env:
           # Pass in dummy version '0.0.0dev0' version to appease dynamic versioning
           POETRY_DYNAMIC_VERSIONING_BYPASS: 0.0.0dev0
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: Packages-${{ github.run_id }}
           path: |
@@ -40,13 +40,13 @@ jobs:
     steps:
       # Common steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
       - name: Set up Poetry
-        uses: snok/install-poetry@v1
+        uses: snok/install-poetry@v1.4.2
         with:
           version: "2.0.1"
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
           cache: "poetry"
@@ -71,7 +71,7 @@ jobs:
           poetry run coverage xml -o htmlcov/coverage.xml
 
       - name: Publish Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2
+        uses: EnricoMi/publish-unit-test-result-action@v2.26.0
         if: always() && !cancelled()
         continue-on-error: true
         with:
@@ -81,7 +81,7 @@ jobs:
             build/test-results/**/*.xml
       - name: Upload coverage to GitHub Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: fasttest-coverage
           path: htmlcov/
