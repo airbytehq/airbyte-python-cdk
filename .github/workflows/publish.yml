@@ -304,7 +304,7 @@ jobs:
       - name: Login to Docker Hub
         uses: docker/login-action@v3.7.0
         with:
-          username: airbyte
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
@@ -397,7 +397,7 @@ jobs:
       - name: Login to Docker Hub
         uses: docker/login-action@v3.7.0
         with:
-          username: airbyte
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
