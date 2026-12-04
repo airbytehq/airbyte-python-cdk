@@ -83,11 +83,12 @@ jobs:
         with:
           workflow: publish.yml
           token: ${{ github.token }}
-          ref: ${{ steps.pr-info.outputs.head-ref }}
+          ref: main
           wait-for-completion: true
           display-workflow-run-url: false
           inputs: >-
             {
+              "pr": "${{ github.event.inputs.pr }}",
               "publish_to_pypi": "true",
               "publish_to_dockerhub": "true",
               "publish_manifest_server": "false",

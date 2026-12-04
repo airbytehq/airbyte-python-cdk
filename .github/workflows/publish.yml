@@ -25,6 +25,10 @@ on:
           and leave the version blank to use the detected version, or override the dynamic versioning
           for special use cases.
         required: false
+      pr:
+        description: "PR number to prerelease. The PR must be approved on its latest commit. Leave blank to build from main. Can't be combined with version."
+        type: string
+        required: false
       publish_to_pypi:
         description: "Publish to PyPI. If true, the workflow will publish to PyPI."
         type: boolean
@@ -50,11 +54,87 @@ jobs:
   build:
     name: Build Python Package
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      - name: Check that manual runs start from main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Start this workflow from main. To prerelease a PR, comment /prerelease on it or set the pr input."
+          exit 1
+
+      - name: Check that pr and version are not both set
+        if: github.event_name == 'workflow_dispatch' && inputs.pr != '' && inputs.version != ''
+        run: |
+          echo "::error::Set either pr or version, not both. A PR build always gets a dev version."
+          exit 1
+
+      - name: Check that the PR is approved on its latest commit
+        id: pr
+        if: github.event_name == 'workflow_dispatch' && inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "::error::The pr input must be a number."
+            exit 1
+          fi
+          pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
+          if [[ "$(jq -r '.head.repo.full_name' <<<"${pr_json}")" != "${GITHUB_REPOSITORY}" ]]; then
+            echo "::error::PR #${PR_NUMBER} is from a fork. Prereleases only build branches in this repository."
+            exit 1
+          fi
+          head_sha="$(jq -r '.head.sha' <<<"${pr_json}")"
+          # Latest decisive review per reviewer; an approval counts only on the head commit.
+          candidates="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews?per_page=100" \
+            | jq -r --arg sha "${head_sha}" '
+                (add // [])
+                | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))
+                | group_by(.user.login)
+                | map(max_by(.submitted_at))
+                | map(select(.state == "APPROVED" and .commit_id == $sha))
+                | .[].user.login')"
+          # Only reviewers with write access (write, maintain or admin) count.
+          approved_by=""
+          for login in ${candidates}; do
+            can_push="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${login}/permission" --jq '.user.permissions.push' || echo false)"
+            if [[ "${can_push}" == "true" ]]; then
+              approved_by="${approved_by:+${approved_by},}${login}"
+            fi
+          done
+          echo "head-sha=${head_sha}" | tee -a "$GITHUB_OUTPUT"
+          echo "url=$(jq -r '.html_url' <<<"${pr_json}")" | tee -a "$GITHUB_OUTPUT"
+          echo "approved-by=${approved_by}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Ask for a review on Slack
+        if: steps.pr.outputs.head-sha != '' && steps.pr.outputs.approved-by == ''
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v3.0.3
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": "A CDK prerelease was requested for ${{ steps.pr.outputs.url }}, but the PR has no approval on its latest commit. Once it is approved, run /prerelease again.\n${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+
+      - name: Stop when the PR is not approved
+        if: steps.pr.outputs.head-sha != '' && steps.pr.outputs.approved-by == ''
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          echo "::error::PR #${PR_NUMBER} needs an approving review on its latest commit before it can be prereleased."
+          exit 1
+
       - name: Checkout CDK Repo
         uses: actions/checkout@v4.4.0
         with:
+          ref: ${{ steps.pr.outputs.head-sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect Prerelease Version using Dunamai
         uses: mtkennerly/dunamai-action@v1.3.0
@@ -135,6 +215,7 @@ jobs:
     outputs:
       VERSION: ${{ steps.set_version.outputs.VERSION }}
       IS_PRERELEASE: ${{ steps.set_version.outputs.IS_PRERELEASE }}
+      HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
 
   publish_cdk:
     name: Publish CDK version to PyPI
@@ -189,6 +270,9 @@ jobs:
       )
     runs-on: ubuntu-24.04
     needs: [build]
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: DockerHub
       url: https://hub.docker.com/r/airbyte/source-declarative-manifest/tags
@@ -199,7 +283,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4.4.0
         with:
+          ref: ${{ needs.build.outputs.HEAD_SHA }}
           fetch-depth: 0
+          persist-credentials: false
 
       # We need to download the build artifact again because the previous job was on a different runner
       - name: Download Build Artifact
@@ -214,11 +300,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
 
+      - name: Get Docker Hub OIDC token
+        id: docker-hub-oidc
+        uses: docker/oidc-action@v1.2.0
+        with:
+          connection-id: ${{ vars.DOCKER_HUB_OIDC_CDK_PUBLISHING_CONNECTION_ID }}
+          expires-in: 21600
+
       - name: Login to Docker Hub
         uses: docker/login-action@v3.7.0
         with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
+          password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
         if: env.VERSION != ''
@@ -270,6 +363,9 @@ jobs:
       )
     runs-on: ubuntu-24.04
     needs: [build]
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: DockerHub
       url: https://hub.docker.com/r/airbyte/manifest-server/tags
@@ -280,7 +376,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4.4.0
         with:
+          ref: ${{ needs.build.outputs.HEAD_SHA }}
           fetch-depth: 0
+          persist-credentials: false
 
       # We need to download the build artifact again because the previous job was on a different runner
       - name: Download Build Artifact
@@ -295,11 +393,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
 
+      - name: Get Docker Hub OIDC token
+        id: docker-hub-oidc
+        uses: docker/oidc-action@v1.2.0
+        with:
+          connection-id: ${{ vars.DOCKER_HUB_OIDC_CDK_PUBLISHING_CONNECTION_ID }}
+          expires-in: 21600
+
       - name: Login to Docker Hub
         uses: docker/login-action@v3.7.0
         with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+          username: ${{ vars.DOCKER_HUB_USERNAME }}
+          password: ${{ steps.docker-hub-oidc.outputs.token }}
 
       - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
         if: env.VERSION != ''
@@ -405,14 +510,11 @@ jobs:
           base: master
           delete-branch: true
       - name: Post success to Slack channel dev-connectors-extensibility
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": "A new version of Python CDK has been released!",
@@ -442,14 +544,11 @@ jobs:
             }
       - name: Post failure to Slack channel dev-connectors-extensibility
         if: failure()
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": ":warning: A new version of Python CDK has been released but Connector Builder hasn't been automatically updated",
@@ -525,14 +624,11 @@ jobs:
           echo "NOT_RUN_JOBS=${NOT_RUN_JOBS:-none}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Post publish failure to Slack channel dev-connectors-extensibility
-        uses: slackapi/slack-github-action@v1.23.0
+        uses: slackapi/slack-github-action@v3.0.3
         continue-on-error: true
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
         with:
-          channel-id: C04J1M66D8B
-          # Channel: #dev-connectors-extensibility-releases
-          # Link (internal): https://airbytehq-team.slack.com/archives/C04J1M66D8B
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
           payload: |
             {
                 "text": ":rotating_light: Python CDK release `${{ needs.build.outputs.VERSION || github.ref_name }}` failed to publish: ${{ steps.summary.outputs.FAILED_JOBS }}",
