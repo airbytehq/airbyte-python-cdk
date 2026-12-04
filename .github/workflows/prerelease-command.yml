@@ -91,8 +91,7 @@ jobs:
               "pr": "${{ github.event.inputs.pr }}",
               "publish_to_pypi": "true",
               "publish_to_dockerhub": "true",
-              "publish_manifest_server": "false",
-              "update_connector_builder": "false"
+              "publish_manifest_server": "false"
             }
 
       - name: Append success comment
