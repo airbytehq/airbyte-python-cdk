@@ -89,8 +89,7 @@ jobs:
     name: "${{ needs.cdk_changes.outputs[matrix.cdk_extra] == 'false' && 'Skipped Check' || 'Check' }}: ${{matrix.connector}}"
     if: needs.cdk_changes.outputs['src'] == 'true'
     permissions:
-      checks: write
-      contents: write # Required for creating commit statuses
+      contents: read
       id-token: write
       pull-requests: read
     uses: airbytehq/airbyte-python-cdk/.github/workflows/test-connector.yml@main
