@@ -63,13 +63,14 @@ workflows:
         - 'actions/upload-artifact@v4.6.2'
         - 'docker/build-push-action@v5.4.0'
         - 'docker/login-action@v3.7.0'
+        - 'docker/oidc-action@v1.2.0'
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'hynek/build-and-inspect-python-package@v2.18.0'
         - 'mtkennerly/dunamai-action@v1.3.0'
         - 'peter-evans/create-pull-request@v7.0.11'
         - 'pypa/gh-action-pypi-publish@v1.12.4'
-        - 'slackapi/slack-github-action@v1.23.0'
+        - 'slackapi/slack-github-action@v3.0.3'
         - 'svenstaro/upload-release-action@2.11.5'
     '.github/workflows/pytest_fast.yml':
         - 'actions/checkout@v4.4.0'
@@ -276,6 +277,11 @@ dependencies:
         commit: 'sha1-c94ce9fb468520275223c153574b00df6fe4bcc9'
         owner_id: 5429470
         repo_id: 287743349
+    'docker/oidc-action@v1.2.0':
+        ref: 'v1.2.0'
+        commit: 'sha1-96ba694c64860c7209bcd1ede7d698c71564ef78'
+        owner_id: 5429470
+        repo_id: 995602548
     'docker/setup-buildx-action@v3.12.0':
         ref: 'v3.12.0'
         commit: 'sha1-8d2750c68a42422c14e847fe6c8ac0403b4cbd6f'
@@ -358,9 +364,9 @@ dependencies:
         repo_id: 178055147
         uses:
             - 'actions/setup-python@v5'
-    'slackapi/slack-github-action@v1.23.0':
-        ref: 'v1.23.0'
-        commit: 'sha1-007b2c3c751a190b6f0f040e47ed024deaa72844'
+    'slackapi/slack-github-action@v3.0.3':
+        ref: 'v3.0.3'
+        commit: 'sha1-45a88b9581bfab2566dc881e2cd66d334e621e2c'
         owner_id: 6962987
         repo_id: 306439799
     'slackapi/slack-github-action@v4.0.0':
