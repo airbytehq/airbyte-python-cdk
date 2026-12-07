@@ -24,9 +24,9 @@ _Note:_
 
 ## Publishing Pre-Release Versions of the CDK and/or SDM (Internal)
 
-This process is slightly different from the above, since we don't necessarily want public release notes to be published for internal testing releases. The same underlying workflow will be run, but we'll kick it off directly. It always runs the workflow from `main` and builds your PR's latest commit, which needs an approving review from someone with write access.
+This process is slightly different from the above, since we don't necessarily want public release notes to be published for internal testing releases. The same underlying workflow will be run, but we'll kick it off directly. It always runs the workflow from `main` and builds your PR's latest commit.
 
-The easiest way is to comment `/prerelease` on your PR. If the PR is not approved on its latest commit, the workflow posts a review request to Slack and stops. Run `/prerelease` again once it is approved.
+The easiest way is to comment `/prerelease` on your PR. Once the build passes, the workflow posts the run link to #dev-connectors-extensibility-releases, and a member of `dev-apis` approves the publish steps in the workflow run. Nothing is published to PyPI or Docker Hub until then.
 
 To start it by hand instead:
 

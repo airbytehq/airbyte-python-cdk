@@ -26,7 +26,7 @@ on:
           for special use cases.
         required: false
       pr:
-        description: "PR number to prerelease. The PR must be approved on its latest commit. Leave blank to build from main. Can't be combined with version."
+        description: "PR number to prerelease. Builds the PR's latest commit. Leave blank to build from main. Can't be combined with version."
         type: string
         required: false
       publish_to_pypi:
@@ -70,7 +70,7 @@ jobs:
           echo "::error::Set either pr or version, not both. A PR build always gets a dev version."
           exit 1
 
-      - name: Check that the PR is approved on its latest commit
+      - name: Look up the PR
         id: pr
         if: github.event_name == 'workflow_dispatch' && inputs.pr != ''
         env:
@@ -87,47 +87,8 @@ jobs:
             echo "::error::PR #${PR_NUMBER} is from a fork. Prereleases only build branches in this repository."
             exit 1
           fi
-          head_sha="$(jq -r '.head.sha' <<<"${pr_json}")"
-          # Latest decisive review per reviewer; an approval counts only on the head commit.
-          candidates="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews?per_page=100" \
-            | jq -r --arg sha "${head_sha}" '
-                (add // [])
-                | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))
-                | group_by(.user.login)
-                | map(max_by(.submitted_at))
-                | map(select(.state == "APPROVED" and .commit_id == $sha))
-                | .[].user.login')"
-          # Only reviewers with write access (write, maintain or admin) count.
-          approved_by=""
-          for login in ${candidates}; do
-            can_push="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${login}/permission" --jq '.user.permissions.push' || echo false)"
-            if [[ "${can_push}" == "true" ]]; then
-              approved_by="${approved_by:+${approved_by},}${login}"
-            fi
-          done
-          echo "head-sha=${head_sha}" | tee -a "$GITHUB_OUTPUT"
+          echo "head-sha=$(jq -r '.head.sha' <<<"${pr_json}")" | tee -a "$GITHUB_OUTPUT"
           echo "url=$(jq -r '.html_url' <<<"${pr_json}")" | tee -a "$GITHUB_OUTPUT"
-          echo "approved-by=${approved_by}" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Ask for a review on Slack
-        if: steps.pr.outputs.head-sha != '' && steps.pr.outputs.approved-by == ''
-        continue-on-error: true
-        uses: slackapi/slack-github-action@v3.0.3
-        with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
-          webhook-type: incoming-webhook
-          payload: |
-            {
-              "text": "A CDK prerelease was requested for ${{ steps.pr.outputs.url }}, but the PR has no approval on its latest commit. Once it is approved, run /prerelease again.\n${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            }
-
-      - name: Stop when the PR is not approved
-        if: steps.pr.outputs.head-sha != '' && steps.pr.outputs.approved-by == ''
-        env:
-          PR_NUMBER: ${{ inputs.pr }}
-        run: |
-          echo "::error::PR #${PR_NUMBER} needs an approving review on its latest commit before it can be prereleased."
-          exit 1
 
       - name: Checkout CDK Repo
         uses: actions/checkout@v4.4.0
@@ -216,6 +177,30 @@ jobs:
       VERSION: ${{ steps.set_version.outputs.VERSION }}
       IS_PRERELEASE: ${{ steps.set_version.outputs.IS_PRERELEASE }}
       HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+      PR_URL: ${{ steps.pr.outputs.url }}
+
+  ask-for-approval:
+    name: Ask dev-apis for approval on Slack
+    # A fresh runner with no checkout, so no PR code runs next to the webhook.
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.publish_to_pypi == 'true' ||
+       github.event.inputs.publish_to_dockerhub == 'true' ||
+       github.event.inputs.publish_manifest_server == 'true')
+    runs-on: ubuntu-24.04
+    needs: [build]
+    permissions: {}
+    steps:
+      - name: Post the run link to Slack
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v3.0.3
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_RELEASES }} # #dev-connectors-extensibility-releases
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": "CDK ${{ needs.build.outputs.VERSION }}, built from ${{ needs.build.outputs.PR_URL || 'main' }}, is waiting for a dev-apis approval before it publishes.\n${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
 
   publish_cdk:
     name: Publish CDK version to PyPI
@@ -300,6 +285,25 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
 
+      - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
+        # Defined here, not in the checked-out code, and run before the Docker Hub login,
+        # so the code being published can't change or skip it.
+        if: env.VERSION != ''
+        env:
+          IMAGE: airbyte/source-declarative-manifest
+        run: |
+          set -uo pipefail
+          tag="${IMAGE}:${VERSION}"
+          if out="$(docker manifest inspect "${tag}" 2>&1)"; then
+            echo "::error::${tag} already exists on Docker Hub. Not overwriting it."
+            exit 1
+          fi
+          if ! grep -qi "no such manifest" <<<"${out}"; then
+            echo "::error::Could not check whether ${tag} exists, so not publishing: ${out}"
+            exit 1
+          fi
+          echo "${tag} does not exist yet."
+
       - name: Get Docker Hub OIDC token
         id: docker-hub-oidc
         uses: docker/oidc-action@v1.2.0
@@ -312,13 +316,6 @@ jobs:
         with:
           username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ steps.docker-hub-oidc.outputs.token }}
-
-      - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
-        if: env.VERSION != ''
-        uses: ./.github/actions/check-docker-tag
-        with:
-          image_name: airbyte/source-declarative-manifest
-          tag: ${{ env.VERSION }}
 
       - name: "Build and push (sha tag: '${{ github.sha }}')"
         # Only run if the version is not set
@@ -393,6 +390,25 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
 
+      - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
+        # Defined here, not in the checked-out code, and run before the Docker Hub login,
+        # so the code being published can't change or skip it.
+        if: env.VERSION != ''
+        env:
+          IMAGE: airbyte/manifest-server
+        run: |
+          set -uo pipefail
+          tag="${IMAGE}:${VERSION}"
+          if out="$(docker manifest inspect "${tag}" 2>&1)"; then
+            echo "::error::${tag} already exists on Docker Hub. Not overwriting it."
+            exit 1
+          fi
+          if ! grep -qi "no such manifest" <<<"${out}"; then
+            echo "::error::Could not check whether ${tag} exists, so not publishing: ${out}"
+            exit 1
+          fi
+          echo "${tag} does not exist yet."
+
       - name: Get Docker Hub OIDC token
         id: docker-hub-oidc
         uses: docker/oidc-action@v1.2.0
@@ -405,13 +421,6 @@ jobs:
         with:
           username: ${{ vars.DOCKER_HUB_USERNAME }}
           password: ${{ steps.docker-hub-oidc.outputs.token }}
-
-      - name: "Check for existing tag (version: ${{ env.VERSION || 'none' }} )"
-        if: env.VERSION != ''
-        uses: ./.github/actions/check-docker-tag
-        with:
-          image_name: airbyte/manifest-server
-          tag: ${{ env.VERSION }}
 
       - name: "Build and push (sha tag: '${{ github.sha }}')"
         # Only run if the version is not set
