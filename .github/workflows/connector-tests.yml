@@ -48,46 +48,37 @@ jobs:
               - 'airbyte_cdk/destinations/vector_db_based/**'
             sql:
               - 'airbyte_cdk/sql/**'
+      - id: connectors
+        if: steps.changes.outputs.src == 'true'
+        env:
+          FILE_BASED: ${{ steps.changes.outputs.file-based }}
+        run: |
+          # Connectors always tested on CDK src changes:
+          # - destination-motherduck is always tested for now (move behind `sql` to test less often)
+          # - source-amplitude is disabled for an unrelated "date too far back" failure
+          # - source-zendesk-support is disabled because CDK tests cannot build its Connector object
+          connectors='["source-hardcoded-records","source-shopify","destination-motherduck","source-intercom","source-pokeapi"]'
+          if [ "$FILE_BASED" = "true" ]; then
+            connectors="$(jq -c '. + ["source-google-drive"]' <<<"$connectors")"
+          fi
+          echo "matrix=$connectors" >> "$GITHUB_OUTPUT"
     outputs:
       # Source code modified:
       src: ${{ steps.changes.outputs.src }}
-      # Extras modified:
-      file-based: ${{ steps.changes.outputs.file-based }}
-      vector-db-based: ${{ steps.changes.outputs.vector-db-based }}
-      sql: ${{ steps.changes.outputs.sql }}
+      # Connectors to test for the changed paths:
+      connectors: ${{ steps.connectors.outputs.matrix }}
 
   connectors_ci:
     needs: cdk_changes
-    # We only run the Connectors CI job if there are changes to the connectors on a non-forked PR
+    # We only run the Connectors CI job if there are changes to CDK source on a non-forked PR
     # If the condition is not met the job will be skipped (it will not fail)
+    if: needs.cdk_changes.outputs.src == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - connector: source-hardcoded-records
-            cdk_extra: n/a
-          - connector: source-shopify
-            cdk_extra: n/a
-          - connector: source-google-drive
-            cdk_extra: file-based
-          - connector: destination-motherduck
-            # For now, we mark as 'n/a' to always test this connector
-            cdk_extra: n/a # change to 'sql' to test less often
-          # source-amplitude failing for unrelated issue "date too far back"
-          # e.g. https://github.com/airbytehq/airbyte-python-cdk/actions/runs/16053716569/job/45302638848?pr=639
-          # - connector: source-amplitude
-          #   cdk_extra: n/a
-          - connector: source-intercom
-            cdk_extra: n/a
-          - connector: source-pokeapi
-            cdk_extra: n/a
+        connector: ${{ fromJson(needs.cdk_changes.outputs.connectors) }}
 
-          # CDK Tests cannot build the Connector object (constructor args not optional).
-          # - connector: source-zendesk-support
-          #   cdk_extra: n/a
-
-    name: "${{ needs.cdk_changes.outputs[matrix.cdk_extra] == 'false' && 'Skipped Check' || 'Check' }}: ${{matrix.connector}}"
-    if: needs.cdk_changes.outputs['src'] == 'true'
+    name: "Check: ${{ matrix.connector }}"
     permissions:
       contents: read
       id-token: write
@@ -95,5 +86,3 @@ jobs:
     uses: airbytehq/airbyte-python-cdk/.github/workflows/test-connector.yml@main
     with:
       connector: ${{ matrix.connector }}
-      cdk-extra: ${{ matrix.cdk_extra }}
-      skip: ${{ matrix.cdk_extra != 'n/a' && needs.cdk_changes.outputs[matrix.cdk_extra] == 'false' }}

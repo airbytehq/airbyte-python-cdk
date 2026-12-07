@@ -12,15 +12,6 @@ on:
         description: "Connector. The connector to test, e.g. `source-shopify`."
         required: true
         type: string
-      cdk-extra:
-        description: "CDK extra. The CDK extra the connector exercises, or `n/a`."
-        required: true
-        type: string
-      skip:
-        description: "Skip. Skip the test because its CDK extra did not change."
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -36,26 +27,14 @@ jobs:
       id-token: write
       pull-requests: read
     steps:
-      - name: Skip if extra not changed (${{ inputs.cdk-extra }})
-        id: no_changes
-        if: inputs.skip
-        env:
-          INPUT_CDK_EXTRA: ${{ inputs.cdk-extra }}
-          INPUT_CONNECTOR: ${{ inputs.connector }}
-        run: |
-          echo "Skipping: extra '${INPUT_CDK_EXTRA}' not changed."
-          echo "> Skipped '${INPUT_CONNECTOR}' (no relevant changes)" >> $GITHUB_STEP_SUMMARY
-          echo "status=cancelled" | tee -a $GITHUB_OUTPUT
       # Get the monorepo so we can test the connectors
       - name: Checkout CDK
-        if: steps.no_changes.outputs.status != 'cancelled'
         uses: actions/checkout@v4.4.0
         with:
           path: airbyte-python-cdk
           persist-credentials: false
       - name: Checkout Airbyte Monorepo
         uses: actions/checkout@v4.4.0
-        if: steps.no_changes.outputs.status != 'cancelled'
         with:
           repository: airbytehq/airbyte
           ref: master
@@ -63,28 +42,23 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        if: steps.no_changes.outputs.status != 'cancelled'
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
 
       - name: Set up `uv`
-        if: steps.no_changes.outputs.status != 'cancelled'
         uses: astral-sh/setup-uv@v6.1.0
 
       - name: Set up `poe`
-        if: steps.no_changes.outputs.status != 'cancelled'
         run: |
           uv tool install poethepoet
 
       - name: Set up Poetry
-        if: steps.no_changes.outputs.status != 'cancelled'
         uses: snok/install-poetry@v1.4.2
         with:
           version: "2.0.1"
 
       - name: Get Connector Language
-        if: steps.no_changes.outputs.status != 'cancelled'
         working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
         run: |
           # Get the language of the connector from the metadata file
@@ -92,20 +66,17 @@ jobs:
           echo "CONNECTOR_LANGUAGE=$CONNECTOR_LANGUAGE" | tee -a $GITHUB_ENV
 
       - name: Install CDK with Poetry
-        if: steps.no_changes.outputs.status != 'cancelled'
         run: |
           cd airbyte-python-cdk
           poetry install --all-extras
 
       - name: Authenticate to Google Cloud
-        if: steps.no_changes.outputs.status != 'cancelled'
         uses: google-github-actions/auth@v3.0.0
         with:
           workload_identity_provider: ${{ vars.CONNECTOR_CI_WIF_PROVIDER }}
           project_id: dataline-integration-testing
 
       - name: Fetch Connector Secrets
-        if: steps.no_changes.outputs.status != 'cancelled'
         timeout-minutes: 90
         working-directory: airbyte-python-cdk
         env:
@@ -173,7 +144,6 @@ jobs:
       # keeps running in CI for the connectors of this matrix. `airbyte-cdk image test` has no
       # pytest passthrough, so the option goes through PYTEST_ADDOPTS.
       - name: Container Build and Test [All Connectors]
-        if: steps.no_changes.outputs.status != 'cancelled'
         working-directory: airbyte-python-cdk
         env:
           POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0"
