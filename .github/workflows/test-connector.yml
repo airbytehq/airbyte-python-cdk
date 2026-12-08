@@ -74,7 +74,7 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3.0.0
         with:
-          workload_identity_provider: ${{ vars.CONNECTOR_CI_WIF_PROVIDER }}
+          workload_identity_provider: ${{ vars.GCP_CONNECTOR_CI_WIF_PROVIDER }}
           project_id: dataline-integration-testing
 
       - name: Fetch Connector Secrets
