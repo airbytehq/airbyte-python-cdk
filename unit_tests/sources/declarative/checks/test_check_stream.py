@@ -6,13 +6,14 @@ import json
 import logging
 from copy import deepcopy
 from typing import Any, Iterable, Mapping, Optional, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 from jsonschema.exceptions import ValidationError
 
-from airbyte_cdk.models import Status
+from airbyte_cdk.entrypoint import AirbyteEntrypoint
+from airbyte_cdk.models import FailureType, Status, Type
 from airbyte_cdk.sources.declarative.checks.check_stream import CheckStream
 from airbyte_cdk.sources.declarative.concurrent_declarative_source import (
     ConcurrentDeclarativeSource,
@@ -1365,6 +1366,75 @@ def test_check_still_fails_when_spec_config_validations_fail(check_component):
 
     assert status.status == Status.FAILED
     assert "Encountered an error while discovering streams" in status.message
+
+
+@pytest.mark.parametrize(
+    ("domain", "valid"),
+    [
+        ("tenant-123", True),
+        ("12345", True),
+        ("example.okta.com", False),
+        ("a/b", False),
+        (12345, False),
+    ],
+)
+@pytest.mark.parametrize("validator_type", ["DpathValidator", "PredicateValidator"])
+def test_manifest_regex_validation_before_stream_build(
+    domain: str | int, valid: bool, validator_type: str
+) -> None:
+    config = {"domain": domain}
+    validator = (
+        {"type": "DpathValidator", "field_path": ["domain"]}
+        if validator_type == "DpathValidator"
+        else {"type": "PredicateValidator", "value": domain}
+    )
+    source = ConcurrentDeclarativeSource(
+        source_config={
+            "version": "7.49.0",
+            "type": "DeclarativeSource",
+            "streams": [_stream_config("selected")],
+            "check": {"type": "CheckStream", "stream_names": ["selected"]},
+            "spec": {
+                "type": "Spec",
+                "connection_specification": {"type": "object"},
+                "config_normalization_rules": {
+                    "type": "ConfigNormalizationRules",
+                    "validations": [
+                        {
+                            **validator,
+                            "validation_strategy": {
+                                "type": "ValidateRegex",
+                                "pattern": "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+                                "error_message": "Enter a single tenant label.",
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+        config=config,
+        catalog=None,
+        state=None,
+    )
+    entrypoint = AirbyteEntrypoint(source)
+    if valid:
+        with HttpMocker() as http:
+            http.get(HttpRequest("https://api.test.com/selected"), HttpResponse('{"id": 1}', 200))
+            messages = list(entrypoint.check(source.spec(logger), config))
+        assert messages[-1].connectionStatus.status == Status.SUCCEEDED
+        assert [stream.name for stream in source.discover(logger, config).streams] == ["selected"]
+    else:
+        with patch.object(source, "_create_streams") as build_streams:
+            messages = list(entrypoint.check(source.spec(logger), config))
+            with pytest.raises(AirbyteTracedException) as discovered:
+                source.discover(logger, config)
+        build_streams.assert_not_called()
+        assert messages[-1].connectionStatus.status == Status.FAILED
+        error = next(message.trace.error for message in messages if message.type == Type.TRACE)
+        assert error.failure_type == discovered.value.failure_type == FailureType.config_error
+        assert str(domain) not in error.message
+        if validator_type == "DpathValidator":
+            assert "'domain'" in error.message
 
 
 def test_check_with_dynamic_stream_config_still_builds_unread_static_streams(mocker):

@@ -1621,6 +1621,21 @@ class RequestBodyGraphQlQuery(BaseModel):
     query: str = Field(..., description="The GraphQL query to be executed")
 
 
+class ValidateRegex(BaseModel):
+    type: Literal["ValidateRegex"]
+    pattern: str = Field(
+        ...,
+        description="Python regular expression that must match the entire string value.",
+        examples=["[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"],
+        title="Pattern",
+    )
+    error_message: Optional[str] = Field(
+        None,
+        description="Optional guidance for correcting an invalid value.",
+        title="Error Message",
+    )
+
+
 class ValidateAdheresToSchema(BaseModel):
     type: Literal["ValidateAdheresToSchema"]
     base_schema: Union[str, Dict[str, Any]] = Field(
@@ -2521,16 +2536,18 @@ class DpathValidator(BaseModel):
         ],
         title="Field Path",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The condition that the specified config value will be evaluated against",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The condition that the specified config value will be evaluated against",
+            title="Validation Strategy",
+        )
     )
 
 
 class PredicateValidator(BaseModel):
     type: Literal["PredicateValidator"]
-    value: Optional[Union[str, float, Dict[str, Any], List[Any], bool]] = Field(
+    value: Any = Field(
         ...,
         description="The value to be validated. Can be a literal value or interpolated from configuration.",
         examples=[
@@ -2541,10 +2558,12 @@ class PredicateValidator(BaseModel):
         ],
         title="Value",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The validation strategy to apply to the value.",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The validation strategy to apply to the value.",
+            title="Validation Strategy",
+        )
     )
 
 

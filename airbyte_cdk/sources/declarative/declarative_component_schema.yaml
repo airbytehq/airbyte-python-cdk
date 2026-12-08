@@ -5630,6 +5630,7 @@ definitions:
         description: The condition that the specified config value will be evaluated against
         anyOf:
           - "$ref": "#/definitions/ValidateAdheresToSchema"
+          - "$ref": "#/definitions/ValidateRegex"
           - "$ref": "#/definitions/CustomValidationStrategy"
   PredicateValidator:
     title: Predicate Validator
@@ -5646,13 +5647,6 @@ definitions:
       value:
         title: Value
         description: The value to be validated. Can be a literal value or interpolated from configuration.
-        type:
-          - string
-          - number
-          - object
-          - array
-          - boolean
-          - "null"
         interpolation_context:
           - config
         examples:
@@ -5665,7 +5659,29 @@ definitions:
         description: The validation strategy to apply to the value.
         anyOf:
           - "$ref": "#/definitions/ValidateAdheresToSchema"
+          - "$ref": "#/definitions/ValidateRegex"
           - "$ref": "#/definitions/CustomValidationStrategy"
+  ValidateRegex:
+    title: Validate Regex
+    description: Validates that a plain string matches a regular expression in its entirety.
+    type: object
+    required:
+      - type
+      - pattern
+    properties:
+      type:
+        type: string
+        enum: [ValidateRegex]
+      pattern:
+        title: Pattern
+        description: Python regular expression that must match the entire string value.
+        type: string
+        examples:
+          - '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+      error_message:
+        title: Error Message
+        description: Optional guidance for correcting an invalid value.
+        type: string
   ValidateAdheresToSchema:
     title: Validate Adheres To Schema
     description: Validates that a user-provided schema adheres to a specified JSON schema.
