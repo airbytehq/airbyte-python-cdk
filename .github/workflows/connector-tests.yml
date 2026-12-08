@@ -72,7 +72,7 @@ jobs:
     needs: cdk_changes
     # We only run the Connectors CI job if there are changes to CDK source on a non-forked PR
     # If the condition is not met the job will be skipped (it will not fail)
-    if: needs.cdk_changes.outputs.src == 'true'
+    if: needs.cdk_changes.outputs.src == 'true' && github.event.pull_request.head.repo.fork != true
     strategy:
       fail-fast: false
       matrix:
