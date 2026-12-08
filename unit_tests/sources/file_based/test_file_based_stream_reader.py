@@ -536,6 +536,7 @@ def test_staging_path_outside_the_staging_subdirectory_is_refused(
 
     assert error.value.failure_type == FailureType.config_error
     assert source_file_path not in str(error.value.message)
+    assert source_file_path in str(error.value.internal_message)
     assert list(tmp_path.iterdir()) == [staging_directory]
     assert list(staging_directory.iterdir()) == []
 
@@ -588,6 +589,22 @@ def test_staging_directory_behind_a_symlink_is_accepted(tmp_path: Any) -> None:
     assert file_paths[AbstractFileBasedStreamReader.LOCAL_FILE_PATH].startswith(
         str(linked_staging_directory)
     )
+
+
+def test_staging_path_that_cannot_be_compared_with_the_staging_directory_is_refused(
+    tmp_path: Any, mocker: Any
+) -> None:
+    mocker.patch(
+        "airbyte_cdk.sources.file_based.file_based_stream_reader.path.commonpath",
+        side_effect=ValueError("Paths don't have the same drive"),
+    )
+
+    with pytest.raises(FileStagingPathError):
+        _file_transfer_reader()._get_file_transfer_paths(
+            "folder/file.csv", staging_directory=str(tmp_path)
+        )
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_upload_does_not_download_a_file_whose_staging_path_is_refused(tmp_path: Any) -> None:

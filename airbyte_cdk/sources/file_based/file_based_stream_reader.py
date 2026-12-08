@@ -276,7 +276,9 @@ class AbstractFileBasedStreamReader(ABC):
             file_relative_path = file_name
         file_staging_directory = path.join(staging_directory, uuid.uuid4().hex)
         local_file_path = path.join(file_staging_directory, file_relative_path)
-        self._ensure_path_within_directory(local_file_path, file_staging_directory)
+        self._ensure_staging_path_within_directory(
+            local_file_path, file_staging_directory, source_file_relative_path
+        )
         # Ensure the local directory exists
         makedirs(path.dirname(local_file_path), exist_ok=True)
 
@@ -289,18 +291,26 @@ class AbstractFileBasedStreamReader(ABC):
         return file_paths
 
     @staticmethod
-    def _ensure_path_within_directory(file_path: str, directory: str) -> None:
-        """Raise a config error when `file_path` does not resolve to a location below `directory`."""
-        resolved_directory = path.realpath(directory)
-        resolved_file_path = path.realpath(file_path)
-        if (
-            resolved_file_path == resolved_directory
-            or path.commonpath([resolved_directory, resolved_file_path]) != resolved_directory
-        ):
-            message = (
-                "A file path in the source resolves outside the directory used to stage files. "
-                "Rename the file so that its path has no parent directory segments."
+    def _ensure_staging_path_within_directory(
+        local_file_path: str, file_staging_directory: str, source_file_relative_path: str
+    ) -> None:
+        """Raise a config error when `local_file_path` does not resolve to a location below `file_staging_directory`."""
+        resolved_directory = path.realpath(file_staging_directory)
+        resolved_file_path = path.realpath(local_file_path)
+        try:
+            is_within_directory = (
+                resolved_file_path != resolved_directory
+                and path.commonpath([resolved_directory, resolved_file_path]) == resolved_directory
             )
+        except ValueError:
+            # On Windows, `commonpath` raises for paths on different drives.
+            is_within_directory = False
+        if not is_within_directory:
             raise FileStagingPathError(
-                message=message, internal_message=message, failure_type=FailureType.config_error
+                message=(
+                    "A file path in the source resolves outside the directory used to stage files. "
+                    "Rename the file so that its path stays inside its own folder structure."
+                ),
+                internal_message=f"Staging path is outside the staging directory. Source file path: {source_file_relative_path}",
+                failure_type=FailureType.config_error,
             )
