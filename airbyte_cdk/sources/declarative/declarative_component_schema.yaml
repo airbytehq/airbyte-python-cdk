@@ -5647,6 +5647,13 @@ definitions:
       value:
         title: Value
         description: The value to be validated. Can be a literal value or interpolated from configuration.
+        type:
+          - string
+          - number
+          - object
+          - array
+          - boolean
+          - "null"
         interpolation_context:
           - config
         examples:
@@ -5659,11 +5666,10 @@ definitions:
         description: The validation strategy to apply to the value.
         anyOf:
           - "$ref": "#/definitions/ValidateAdheresToSchema"
-          - "$ref": "#/definitions/ValidateRegex"
           - "$ref": "#/definitions/CustomValidationStrategy"
   ValidateRegex:
     title: Validate Regex
-    description: Validates that a plain string matches a regular expression in its entirety.
+    description: Validates that a string matches a regular expression in its entirety. Null and other non-string values are rejected. DpathValidator skips missing keys.
     type: object
     required:
       - type
@@ -5674,7 +5680,10 @@ definitions:
         enum: [ValidateRegex]
       pattern:
         title: Pattern
-        description: Python regular expression that must match the entire string value.
+        description: >-
+          Python regular expression that must match the entire string value.
+          Shorthand character classes such as \d, \w, and \s are Unicode-aware by default.
+          For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.
         type: string
         examples:
           - '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
@@ -5682,6 +5691,8 @@ definitions:
         title: Error Message
         description: Optional guidance for correcting an invalid value.
         type: string
+        examples:
+          - "Enter a single tenant label."
   ValidateAdheresToSchema:
     title: Validate Adheres To Schema
     description: Validates that a user-provided schema adheres to a specified JSON schema.

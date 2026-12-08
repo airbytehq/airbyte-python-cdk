@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
-from airbyte_cdk.sources.declarative.validators.validator import Validator
 
 
 @dataclass
-class PredicateValidator(Validator):
+class PredicateValidator:
     """
     Validator that applies a validation strategy to a value.
     """
@@ -18,7 +17,7 @@ class PredicateValidator(Validator):
     value: Any
     strategy: ValidationStrategy
 
-    def validate(self, input_data: Any = None) -> None:
+    def validate(self) -> None:
         """
         Applies the validation strategy to the value.
 

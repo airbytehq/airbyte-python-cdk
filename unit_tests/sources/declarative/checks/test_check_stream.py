@@ -1378,16 +1378,8 @@ def test_check_still_fails_when_spec_config_validations_fail(check_component):
         (12345, False),
     ],
 )
-@pytest.mark.parametrize("validator_type", ["DpathValidator", "PredicateValidator"])
-def test_manifest_regex_validation_before_stream_build(
-    domain: str | int, valid: bool, validator_type: str
-) -> None:
+def test_manifest_regex_validation_before_stream_build(domain: str | int, valid: bool) -> None:
     config = {"domain": domain}
-    validator = (
-        {"type": "DpathValidator", "field_path": ["domain"]}
-        if validator_type == "DpathValidator"
-        else {"type": "PredicateValidator", "value": domain}
-    )
     source = ConcurrentDeclarativeSource(
         source_config={
             "version": "7.49.0",
@@ -1401,7 +1393,8 @@ def test_manifest_regex_validation_before_stream_build(
                     "type": "ConfigNormalizationRules",
                     "validations": [
                         {
-                            **validator,
+                            "type": "DpathValidator",
+                            "field_path": ["domain"],
                             "validation_strategy": {
                                 "type": "ValidateRegex",
                                 "pattern": "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
@@ -1424,17 +1417,24 @@ def test_manifest_regex_validation_before_stream_build(
         assert messages[-1].connectionStatus.status == Status.SUCCEEDED
         assert [stream.name for stream in source.discover(logger, config).streams] == ["selected"]
     else:
+        expected = (
+            "Configuration field 'domain' does not match the required format. "
+            "Enter a single tenant label."
+        )
         with patch.object(source, "_create_streams") as build_streams:
             messages = list(entrypoint.check(source.spec(logger), config))
+            status = source.check(logger, config)
             with pytest.raises(AirbyteTracedException) as discovered:
                 source.discover(logger, config)
         build_streams.assert_not_called()
-        assert messages[-1].connectionStatus.status == Status.FAILED
-        error = next(message.trace.error for message in messages if message.type == Type.TRACE)
-        assert error.failure_type == discovered.value.failure_type == FailureType.config_error
-        assert str(domain) not in error.message
-        if validator_type == "DpathValidator":
-            assert "'domain'" in error.message
+        assert not any(message.type == Type.TRACE for message in messages)
+        for connection_status in (messages[-1].connectionStatus, status):
+            assert connection_status.status == Status.FAILED
+            assert expected in connection_status.message
+            assert str(domain) not in connection_status.message
+        assert discovered.value.failure_type == FailureType.config_error
+        assert discovered.value.message == expected
+        assert discovered.value.internal_message is None
 
 
 def test_check_with_dynamic_stream_config_still_builds_unread_static_streams(mocker):

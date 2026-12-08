@@ -7,13 +7,11 @@ import traceback
 from dataclasses import InitVar, dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 
-from airbyte_cdk.models import FailureType
 from airbyte_cdk.sources import Source
 from airbyte_cdk.sources.declarative.checks.connection_checker import ConnectionChecker
 from airbyte_cdk.sources.streams.concurrent.abstract_stream import AbstractStream
 from airbyte_cdk.sources.streams.core import Stream
 from airbyte_cdk.sources.streams.http.availability_strategy import HttpAvailabilityStrategy
-from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 CHECK_STREAM_NAMES_CONFIG_KEY = "__airbyte_check_stream_names"
 
@@ -82,11 +80,6 @@ class CheckStream(ConnectionChecker):
             if not streams:
                 return False, f"No streams to connect to from source {source}"
         except Exception as error:
-            if (
-                isinstance(error, AirbyteTracedException)
-                and error.failure_type == FailureType.config_error
-            ):
-                raise
             return self._log_error(logger, "discovering streams", error)
 
         stream_name_to_stream = {s.name: s for s in streams}

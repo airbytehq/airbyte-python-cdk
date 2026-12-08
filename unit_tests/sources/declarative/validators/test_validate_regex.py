@@ -1,7 +1,5 @@
 # Copyright (c) 2026 Airbyte, Inc., all rights reserved.
 
-import re
-
 import pytest
 
 from airbyte_cdk.models import FailureType
@@ -27,6 +25,7 @@ def test_validate_regex_rejects_nonmatching_values_without_echoing_them(value: o
         strategy.validate(value, field_path="credentials/domain")
 
     assert exc.value.failure_type == FailureType.config_error
+    assert exc.value.internal_message is None
     assert exc.value.message == (
         "Configuration field 'credentials/domain' does not match the required format. "
         "Enter a single tenant label."
@@ -34,5 +33,17 @@ def test_validate_regex_rejects_nonmatching_values_without_echoing_them(value: o
 
 
 def test_validate_regex_rejects_malformed_pattern_on_construction() -> None:
-    with pytest.raises(re.error):
+    with pytest.raises(
+        ValueError, match=r"ValidateRegex pattern '\[' is not a valid regular expression"
+    ):
         ValidateRegex("[")
+
+
+def test_validate_regex_uses_default_message_without_path_or_guidance() -> None:
+    with pytest.raises(AirbyteTracedException) as exc:
+        ValidateRegex("[a-z]+").validate("invalid value")
+
+    assert exc.value.message == (
+        "Configuration value does not match the required format. "
+        "Enter a value in the required format."
+    )

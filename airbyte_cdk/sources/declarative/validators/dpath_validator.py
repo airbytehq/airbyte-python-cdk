@@ -67,6 +67,6 @@ class DpathValidator(Validator):
 
     def _validate_value(self, value: Any, path: List[str]) -> None:
         if isinstance(self.strategy, ValidateRegex):
-            self.strategy.validate(value, field_path="/".join(path))
+            self.strategy.validate(value, field_path="/".join(str(segment) for segment in path))
         else:
             self.strategy.validate(value)
