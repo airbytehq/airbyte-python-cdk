@@ -22,7 +22,7 @@ from airbyte_cdk.sources.file_based.config.validate_config_transfer_modes import
     preserve_directory_structure,
     use_file_transfer,
 )
-from airbyte_cdk.sources.file_based.exceptions import FileSizeLimitError
+from airbyte_cdk.sources.file_based.exceptions import FileSizeLimitError, FileStagingPathError
 from airbyte_cdk.sources.file_based.file_record_data import FileRecordData
 from airbyte_cdk.sources.file_based.remote_file import RemoteFile, UploadableRemoteFile
 from airbyte_cdk.utils.datetime_helpers import ab_datetime_parse
@@ -262,6 +262,8 @@ class AbstractFileBasedStreamReader(ABC):
         resolving to the same relative path never share a staging file. Sharing a staging file makes
         one download overwrite the other and makes the destination fail once it has consumed and
         deleted the first copy.
+
+        Raises a config error when the source file path resolves outside that subdirectory.
         """
         preserve_directory_structure = self.preserve_directory_structure()
 
@@ -272,7 +274,9 @@ class AbstractFileBasedStreamReader(ABC):
             file_relative_path = source_file_relative_path.lstrip("/")
         else:
             file_relative_path = file_name
-        local_file_path = path.join(staging_directory, uuid.uuid4().hex, file_relative_path)
+        file_staging_directory = path.join(staging_directory, uuid.uuid4().hex)
+        local_file_path = path.join(file_staging_directory, file_relative_path)
+        self._ensure_path_within_directory(local_file_path, file_staging_directory)
         # Ensure the local directory exists
         makedirs(path.dirname(local_file_path), exist_ok=True)
 
@@ -283,3 +287,20 @@ class AbstractFileBasedStreamReader(ABC):
             self.FILE_FOLDER: file_folder,
         }
         return file_paths
+
+    @staticmethod
+    def _ensure_path_within_directory(file_path: str, directory: str) -> None:
+        """Raise a config error when `file_path` does not resolve to a location below `directory`."""
+        resolved_directory = path.realpath(directory)
+        resolved_file_path = path.realpath(file_path)
+        if (
+            resolved_file_path == resolved_directory
+            or path.commonpath([resolved_directory, resolved_file_path]) != resolved_directory
+        ):
+            message = (
+                "A file path in the source resolves outside the directory used to stage files. "
+                "Rename the file so that its path has no parent directory segments."
+            )
+            raise FileStagingPathError(
+                message=message, internal_message=message, failure_type=FailureType.config_error
+            )
