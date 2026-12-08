@@ -73,10 +73,17 @@ Fully resolve a manifest including dynamic streams.
 When `AIRBYTE_EDITION` or the legacy `DEPLOYMENT_MODE` is `cloud`, the server
 installs its outbound Requests filter during application startup. It rejects
 non-HTTPS URLs, non-global IP addresses, configured destination suffixes, and
-the exact Airbyte public service names maintained in the CDK. It normalizes IDNA
-and trailing dots, checks CNAME targets through a TTL-aware DNS cache, and
-rechecks every Requests redirect. A hostname not already in that cache adds a
-CNAME lookup before connection setup.
+the exact Airbyte public service names maintained in the CDK. It also rejects
+the known public DNS-rebinding services `1u.ms`, `nip.io`, and `sslip.io`. It
+normalizes IDNA and trailing dots, checks CNAME targets through a TTL-aware DNS
+cache, and rechecks every Requests redirect. A hostname not already in that
+cache adds a CNAME lookup before connection setup.
+
+For each request, the filter resolves and validates every candidate address,
+then directs urllib3 to connect only to one of those validated numeric
+addresses. The original hostname remains in place for TLS SNI and certificate
+verification. This per-request address pinning prevents a later DNS answer from
+changing the connection target after validation.
 
 Deployments can add comma-separated destinations without replacing the built-in
 manifest-server policy:
@@ -85,9 +92,11 @@ manifest-server policy:
 - `AIRBYTE_SSRF_DENY_HOST_SUFFIXES`: suffix apexes, matched on DNS-label boundaries.
 - `AIRBYTE_SSRF_DENY_CIDRS`: IPv4 or IPv6 networks. Invalid values fail server startup.
 
-The hostname resolver and urllib3 still resolve separately, so this application
-filter does not eliminate DNS-rebinding or proxy-resolution races. Pair it with
-network egress policy or a proxy that binds validation to connection setup.
+Blocking known rebinding services is defense in depth, not the generic control:
+an attacker can operate the same behavior on another domain. Address pinning is
+the generic DNS-rebinding defense for Requests traffic. Pair it with network
+egress policy or a validating egress proxy to cover other HTTP libraries and raw
+sockets.
 
 ## Request context and log correlation
 
