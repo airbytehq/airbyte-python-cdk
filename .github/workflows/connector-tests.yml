@@ -73,8 +73,6 @@ jobs:
           # - source-amplitude
           - source-intercom
           - source-pokeapi
-          # TEST ONLY, do not merge: outside the secret grant, so its secret fetch must be refused.
-          - source-amplitude
           # CDK Tests cannot build the Connector object (constructor args not optional).
           # - source-zendesk-support
 
