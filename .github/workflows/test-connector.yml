@@ -1,9 +1,10 @@
 name: Test Connector
 
 # Tests one connector against this CDK branch. Connector test secrets come
-# from GSM through keyless WIF: the `airbyte-python-cdk-connector-ci` provider
-# trusts this file only at `refs/heads/main`, called from `connector-tests.yml`
-# in the `Connector Testing` environment.
+# from GSM through keyless WIF. security-as-code (`infra/github-wif`) grants
+# access to this exact combination: caller `connector-tests.yml`, this file at
+# `refs/heads/main`, and the `Connector Testing` environment. Renaming any of
+# the three breaks the secret fetch until the grant is updated.
 
 on:
   workflow_call:
