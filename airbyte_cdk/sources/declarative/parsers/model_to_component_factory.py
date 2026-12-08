@@ -495,6 +495,9 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     ValidateAdheresToSchema as ValidateAdheresToSchemaModel,
 )
+from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
+    ValidateRegex as ValidateRegexModel,
+)
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import ValueType
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     WaitTimeFromHeader as WaitTimeFromHeaderModel,
@@ -677,6 +680,7 @@ from airbyte_cdk.sources.declarative.validators import (
     DpathValidator,
     PredicateValidator,
     ValidateAdheresToSchema,
+    ValidateRegex,
 )
 from airbyte_cdk.sources.http_logger import format_http_message
 from airbyte_cdk.sources.message import (
@@ -899,6 +903,7 @@ class ModelToComponentFactory:
             SpecModel: self.create_spec,
             SubstreamPartitionRouterModel: self.create_substream_partition_router,
             ValidateAdheresToSchemaModel: self.create_validate_adheres_to_schema,
+            ValidateRegexModel: self.create_validate_regex,
             WaitTimeFromHeaderModel: self.create_wait_time_from_header,
             WaitTimeFromResponseModel: self.create_wait_time_from_response,
             WaitUntilTimeFromHeaderModel: self.create_wait_until_time_from_header,
@@ -1073,6 +1078,10 @@ class ModelToComponentFactory:
         return ValidateAdheresToSchema(
             schema=base_schema,
         )
+
+    @staticmethod
+    def create_validate_regex(model: ValidateRegexModel, config: Config) -> ValidateRegex:
+        return ValidateRegex(pattern=model.pattern, error_message=model.error_message)
 
     @staticmethod
     def create_added_field_definition(

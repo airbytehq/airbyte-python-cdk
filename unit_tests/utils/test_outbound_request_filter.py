@@ -232,6 +232,65 @@ def test_manifest_server_policy_rejects_normalized_airbyte_hostnames(hostname):
     assert "hostname" in exc_info.value.internal_message
 
 
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "1u.ms",
+        "probe.1u.ms",
+        "nip.io",
+        "169.254.169.254.nip.io",
+        "sslip.io",
+        "169-254-169-254.sslip.io",
+    ],
+)
+def test_manifest_server_policy_rejects_common_rebinding_services(hostname):
+    policy = cloud_outbound_request_policy(include_airbyte_service_names=True)
+    init_internal_request_filter(policy)
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().send(_request(f"https://{hostname}/"))
+
+    assert exc_info.value.internal_message
+    assert "hostname" in exc_info.value.internal_message
+
+
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "1u.ms.attacker.example",
+        "notnip.io",
+        "sslip.io.example",
+    ],
+)
+def test_manifest_server_rebinding_suffixes_use_dns_label_boundaries(mocker, hostname):
+    underlying_send = mocker.patch.object(Session, "send", return_value=Response())
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+        return_value=_address_info("8.8.8.8"),
+    )
+    policy = cloud_outbound_request_policy(include_airbyte_service_names=True)
+    init_internal_request_filter(policy)
+
+    response = Session().send(_request(f"https://{hostname}/"))
+
+    assert isinstance(response, Response)
+    underlying_send.assert_called_once()
+
+
+def test_rebinding_service_defaults_are_limited_to_manifest_server_policy(mocker):
+    underlying_send = mocker.patch.object(Session, "send", return_value=Response())
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+        return_value=_address_info("8.8.8.8"),
+    )
+    init_internal_request_filter(cloud_outbound_request_policy())
+
+    response = Session().send(_request("https://probe.1u.ms/"))
+
+    assert isinstance(response, Response)
+    underlying_send.assert_called_once()
+
+
 def test_configured_suffix_matching_uses_dns_label_boundaries(mocker, monkeypatch):
     underlying_send = mocker.patch.object(Session, "send", return_value=Response())
     monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOST_SUFFIXES", "service.example")

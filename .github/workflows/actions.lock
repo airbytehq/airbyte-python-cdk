@@ -14,10 +14,7 @@ workflows:
         - 'snok/install-poetry@v1.4.2'
     '.github/workflows/connector-tests.yml':
         - 'actions/checkout@v4.4.0'
-        - 'actions/setup-python@v5.6.0'
-        - 'astral-sh/setup-uv@v6.1.0'
         - 'dorny/paths-filter@v3.0.2'
-        - 'snok/install-poetry@v1.4.2'
     '.github/workflows/docker-build-check.yml':
         - 'actions/checkout@v4.4.0'
         - 'docker/build-push-action@v5.4.0'
@@ -102,6 +99,12 @@ workflows:
     '.github/workflows/slash_command_dispatch.yml':
         - 'peter-evans/create-or-update-comment@v4.0.0'
         - 'peter-evans/slash-command-dispatch@v5.0.2'
+    '.github/workflows/test-connector.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'actions/setup-python@v5.6.0'
+        - 'astral-sh/setup-uv@v6.1.0'
+        - 'google-github-actions/auth@v3.0.0'
+        - 'snok/install-poetry@v1.4.2'
     '.github/workflows/verify-actions-lockfile.yml':
         - 'actions/checkout@v4.4.0'
         - 'github/gh-actions-lock@verify/v0.5.1'
@@ -305,6 +308,11 @@ dependencies:
         commit: 'sha1-5fa07d19c267d19e29f4341f10fdf7f516375038'
         owner_id: 9919
         repo_id: 1217640442
+    'google-github-actions/auth@v3.0.0':
+        ref: 'v3.0.0'
+        commit: 'sha1-7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
+        owner_id: 71461757
+        repo_id: 407242578
     'gr1n/setup-poetry@v9':
         ref: 'v9'
         commit: 'sha1-48b0f77c8c1b1b19cb962f0f00dff7b4be8f81ec'
