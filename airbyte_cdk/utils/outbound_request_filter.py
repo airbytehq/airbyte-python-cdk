@@ -50,6 +50,13 @@ _MANIFEST_SERVER_BLOCKED_HOSTS = frozenset(
         "mcp.airbyte.com",
     }
 )
+_MANIFEST_SERVER_BLOCKED_SUFFIXES = frozenset(
+    {
+        "1u.ms",
+        "nip.io",
+        "sslip.io",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,7 @@ def cloud_outbound_request_policy(
     suffixes = _split_env("AIRBYTE_SSRF_DENY_HOST_SUFFIXES")
     if include_airbyte_service_names:
         hosts.update(_MANIFEST_SERVER_BLOCKED_HOSTS)
+        suffixes.update(_MANIFEST_SERVER_BLOCKED_SUFFIXES)
 
     normalized_hosts = frozenset(_normalize_hostname(host) for host in hosts)
     normalized_suffixes = frozenset(_normalize_hostname(suffix.lstrip(".")) for suffix in suffixes)
