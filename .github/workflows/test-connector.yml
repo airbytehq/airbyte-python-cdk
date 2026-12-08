@@ -1,0 +1,159 @@
+name: Test Connector
+
+# Tests one connector against this CDK branch. Connector test secrets come
+# from GSM through keyless WIF. security-as-code (`infra/github-wif`) grants
+# access to this exact combination: caller `connector-tests.yml`, this file at
+# `refs/heads/main`, and the `Connector Testing` environment. Renaming any of
+# the three breaks the secret fetch until the grant is updated.
+
+on:
+  workflow_call:
+    inputs:
+      connector:
+        description: "Connector. The connector to test, e.g. `source-shopify`."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test-connector:
+    name: Test ${{ inputs.connector }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360 # 6 hours
+    environment: Connector Testing
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    steps:
+      # Get the monorepo so we can test the connectors
+      - name: Checkout CDK
+        uses: actions/checkout@v4.4.0
+        with:
+          path: airbyte-python-cdk
+          persist-credentials: false
+      - name: Checkout Airbyte Monorepo
+        uses: actions/checkout@v4.4.0
+        with:
+          repository: airbytehq/airbyte
+          ref: master
+          path: airbyte
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.11"
+
+      - name: Set up `uv`
+        uses: astral-sh/setup-uv@v6.1.0
+
+      - name: Set up `poe`
+        run: |
+          uv tool install poethepoet
+
+      - name: Set up Poetry
+        uses: snok/install-poetry@v1.4.2
+        with:
+          version: "2.0.1"
+
+      - name: Get Connector Language
+        working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
+        run: |
+          # Get the language of the connector from the metadata file
+          CONNECTOR_LANGUAGE=$(poe -qq get-language)
+          echo "CONNECTOR_LANGUAGE=$CONNECTOR_LANGUAGE" | tee -a $GITHUB_ENV
+
+      - name: Install CDK with Poetry
+        run: |
+          cd airbyte-python-cdk
+          poetry install --all-extras
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_CONNECTOR_CI_WIF_PROVIDER }}
+          project_id: dataline-integration-testing
+
+      - name: Fetch Connector Secrets
+        timeout-minutes: 90
+        working-directory: airbyte-python-cdk
+        env:
+          POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0"
+          CONNECTOR: ${{ inputs.connector }}
+        run: |
+          poetry run airbyte-cdk secrets fetch "${CONNECTOR}"
+
+      - name: Bump to Dev Branch CDK [Python Connectors]
+        if: env.CONNECTOR_LANGUAGE == 'python'
+        working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
+        env:
+          EXPR_1: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "Using CDK ref ${EXPR_1}"
+          poe use-cdk-branch "${EXPR_1}"
+          poetry install --all-extras
+
+      - name: Run Unit Tests [Python Connectors]
+        if: env.CONNECTOR_LANGUAGE == 'python'
+        working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
+        run: |
+          poe test-unit-tests
+
+      - name: Run FAST Standard Tests [Python Connectors]
+        if: env.CONNECTOR_LANGUAGE == 'python'
+        working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
+        env:
+          POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0"
+        run: |
+          poetry run airbyte-cdk connector test
+
+      # Manifest-only connector images are built `FROM` the published `source-declarative-manifest`
+      # base image declared in metadata.yaml, so by default the container tests exercise the
+      # already-released CDK instead of this branch's CDK. Build an SDM image from the current
+      # branch (with a plain `docker build` so it lands in the local image store, where the
+      # connector image build can resolve it as its `FROM` base) and use it via `--connector-base-image`.
+      # Python connectors don't need this: the "Bump to Dev Branch CDK" step pins the connector's
+      # CDK dependency to this branch, which the container image build then installs.
+      - name: Build SDM image from current branch [Manifest-Only Connectors]
+        if: env.CONNECTOR_LANGUAGE == 'manifest-only'
+        working-directory: airbyte-python-cdk
+        env:
+          POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0dev0"
+        run: |
+          poetry build -f wheel
+          docker build -t airbyte/source-declarative-manifest:dev .
+
+      # The FAST standard test suite also collects the docker image tests, so pass the
+      # branch-built SDM base image here too. Otherwise those tests build the connector image
+      # `FROM` the published metadata base image (running the released CDK instead of this
+      # branch's), and the later `image test` step can't reuse its layers.
+      - name: Run FAST Standard Tests [Manifest-Only Connectors]
+        if: env.CONNECTOR_LANGUAGE == 'manifest-only'
+        working-directory: airbyte-python-cdk
+        env:
+          POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0"
+          CONNECTOR: ${{ inputs.connector }}
+        run: |
+          poetry run airbyte-cdk connector test "${CONNECTOR}" \
+            --pytest-arg=--connector-base-image \
+            --pytest-arg=airbyte/source-declarative-manifest:dev
+
+      # The Docker read is off by default; turn it on here so the read inside the connector image
+      # keeps running in CI for the connectors of this matrix. `airbyte-cdk image test` has no
+      # pytest passthrough, so the option goes through PYTEST_ADDOPTS.
+      - name: Container Build and Test [All Connectors]
+        working-directory: airbyte-python-cdk
+        env:
+          POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0"
+          PYTEST_ADDOPTS: --read-from-streams=default
+          CONNECTOR: ${{ inputs.connector }}
+        run: |
+          if [ "$CONNECTOR_LANGUAGE" = "manifest-only" ]; then
+            poetry run airbyte-cdk image test "${CONNECTOR}" \
+              --connector-base-image airbyte/source-declarative-manifest:dev
+          else
+            poetry run airbyte-cdk image test "${CONNECTOR}"
+          fi
