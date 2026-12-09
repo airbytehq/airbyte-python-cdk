@@ -1,16 +1,7 @@
-# Docker Build Check
+# Builds the two published Docker images (source-declarative-manifest and manifest-server) for
+# amd64 and arm64, without pushing them.
 #
-# What it does: builds the two Docker images this repository publishes (source-declarative-manifest
-# and manifest-server) for amd64 and arm64 without pushing them, and checks that the first image
-# ships precompiled bytecode.
-# When it runs: on every pull request to `main`.
-# Required checks it produces: none.
-# Access: read-only token, no secrets, no cloud sign-in, no registry login. It builds and runs code
-# from pull requests, including forks, so do not add secrets, write permissions or a push here.
-# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`), so no run
-# reuses files that another run saved.
-# Helper images: the QEMU and BuildKit images are pinned by digest, the same ones `publish.yml`
-# uses. To update one, change its tag and its digest together, in both jobs here and there.
+# - Runs code from pull requests, forks included: do not add secrets, write permissions or a push.
 
 name: Docker Build Check
 permissions:
@@ -47,6 +38,8 @@ jobs:
           mkdir -p dist
           cp /tmp/baipp/dist/*.whl dist/
 
+      # The QEMU and BuildKit images are pinned by digest. To update one, change its tag and its
+      # digest together, in both jobs here and in `publish.yml`.
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
         with:

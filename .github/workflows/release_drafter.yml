@@ -1,13 +1,5 @@
-# Release Drafter
-#
-# What it does: keeps one draft GitHub release up to date. It reads the commits merged to `main`
-# since the last release and writes the next version number and the release notes into the draft.
-# A maintainer publishes the draft by hand (see docs/RELEASES.md).
-# When it runs: on every push to `main`, or manually from `main`.
-# Required checks it produces: none.
-# Access: can create and edit releases (`contents: write`). No secrets, no cloud sign-in. It does
-# not check out or run code from this repository.
-# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`).
+# Keeps the draft GitHub release (next version and release notes) up to date from the commits
+# merged to `main`. A maintainer publishes the draft by hand (see docs/RELEASES.md).
 
 name: Release Drafter
 

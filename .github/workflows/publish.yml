@@ -1,29 +1,16 @@
-# CDK Publish
+# Builds the Python package and publishes it to PyPI, and publishes the source-declarative-manifest
+# and manifest-server images to Docker Hub.
 #
-# What it does: builds the Python package, then publishes it to PyPI and publishes the
-# source-declarative-manifest and manifest-server images to Docker Hub. airbyte-platform-internal
-# picks up new releases for the Connector Builder on its own.
-# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases; the tag
-# must point at a commit on `main`), and when started from `main` by the `/prerelease` PR comment
-# or by hand (a prerelease; the `pr` input builds that PR's latest commit). The inputs choose
-# which publish jobs run.
-# Required checks it produces: none.
-# Access: PyPI trusted publishing (`PyPi` environment), Docker Hub sign-in through OIDC
-# (`DockerHub`), and the `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for
-# approval from a dev-apis member. The build job is read-only and runs a PR's code for
-# prereleases; keep secrets out of it.
-# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`). What this
-# workflow builds is published, so it must not reuse files that another run saved, and a
-# prerelease build of a PR must not save files for other runs.
-# Helper images: the Docker jobs start a QEMU image and a BuildKit image, both pinned by digest.
-# To update one, change its tag and its digest together, in both Docker jobs here and in
-# `docker-build-check.yml`.
-# Renaming this file also needs the Trusted Publisher settings on PyPI updated.
+# - Stable release: a `v*` tag made through GitHub Releases.
+# - Prerelease: `/prerelease` on a PR, or a manual run from `main`.
+# - Each publish job waits for approval from a dev-apis member.
+# - Renaming this file also needs the Trusted Publisher settings on PyPI updated.
 
 name: CDK Publish
 permissions:
   contents: read
 
+# What this workflow builds is published, so no job may reuse files that another run saved.
 cache-mode: none
 
 on:
@@ -65,6 +52,7 @@ on:
 jobs:
   build:
     name: Build Python Package
+    # Runs a PR's code for prereleases: keep it read-only and keep secrets out of it.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -308,6 +296,8 @@ jobs:
           name: Packages-${{ github.run_id }}
           path: dist
 
+      # The QEMU and BuildKit images are pinned by digest. To update one, change its tag and its
+      # digest together, in both Docker jobs here and in `docker-build-check.yml`.
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
         with:

@@ -1,13 +1,6 @@
-# Dependency Analysis
+# Runs Deptry: compares the imports in the code with the dependencies in `pyproject.toml`.
 #
-# What it does: installs the project and runs Deptry, which compares the imports in the code with
-# the dependencies declared in `pyproject.toml` (missing, unused or wrongly grouped ones).
-# When it runs: on pull requests and pushes to `main` that change `airbyte_cdk/**`, `poetry.lock`
-# or `pyproject.toml`.
-# Required checks it produces: none.
-# Access: read-only token, no secrets, no cloud sign-in. It installs and runs code from pull
-# requests, including forks, so do not add secrets or write permissions here.
-# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`).
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: Dependency Analysis
 

@@ -1,14 +1,5 @@
-# Publish Docs
-#
-# What it does: builds the API reference docs with pdoc and deploys them to the public GitHub
-# Pages site (https://airbytehq.github.io/airbyte-python-cdk/).
-# When it runs: on every push to `main`, or manually from `main`.
-# Required checks it produces: none.
-# Access: the build job has a read-only token and nothing else. Only the deploy job can publish
-# to GitHub Pages (`pages: write`, `id-token: write`, the `github-pages` environment), and it
-# runs no code from this repository. Keep build steps out of the deploy job.
-# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`). What this
-# workflow builds is published, so it must not reuse files that another run saved.
+# Builds the API reference docs with pdoc and deploys them to GitHub Pages
+# (https://airbytehq.github.io/airbyte-python-cdk/).
 
 name: Publish Docs
 
@@ -71,6 +62,7 @@ jobs:
 
   publish_docs:
     name: Deploy to GitHub Pages
+    # The only job that can publish. It runs no code from this repository: keep build steps out.
     needs: build_docs
     runs-on: ubuntu-24.04
     timeout-minutes: 15
