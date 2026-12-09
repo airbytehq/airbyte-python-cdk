@@ -1,10 +1,7 @@
-# Linters
+# Checks the code with Ruff (lint rules and formatting) and MyPy (types).
 #
-# What it does: checks the code with Ruff (lint rules and formatting) and MyPy (types).
-# When it runs: on every pull request, and on pushes to `main`.
-# Required checks it produces: "Ruff Lint Check", "Ruff Format Check" and "MyPy Check".
-# Access: read-only token, no secrets, no cloud sign-in. It installs and runs code from pull
-# requests, including forks, so do not add secrets or write permissions here.
+# - Required checks: "Ruff Lint Check", "Ruff Format Check", "MyPy Check"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: Linters
 

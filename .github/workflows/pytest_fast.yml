@@ -1,11 +1,7 @@
-# Pytest (Fast)
+# Builds the package and runs the fast unit tests (everything not marked `slow`).
 #
-# What it does: builds the package (wheel and sdist) and runs the fast unit tests
-# (everything not marked `slow`) with a coverage report.
-# When it runs: on every pull request, and on pushes to `main`.
-# Required checks it produces: "Build and Inspect Python Package" and "Pytest (Fast)".
-# Access: read-only token, no secrets, no cloud sign-in. It runs code from pull
-# requests, including forks, so do not add secrets or write permissions here.
+# - Required checks: "Build and Inspect Python Package", "Pytest (Fast)"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: Pytest (Fast)
 

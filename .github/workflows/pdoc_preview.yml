@@ -1,13 +1,8 @@
-# Generate Docs (docs preview)
+# Builds the API reference docs with pdoc, so a broken docs build is caught before merge.
+# Nothing is published here; `pdoc_publish.yml` publishes the site.
 #
-# What it does: builds the API reference docs with pdoc, so a broken docs build is
-# caught before merge. The result is kept as an artifact of this run only and is not
-# published; `pdoc_publish.yml` publishes the docs site on pushes to `main`.
-# When it runs: on every pull request, and on pushes to `main`.
-# Required check it produces: "preview_docs".
-# Access: read-only token, no secrets, no cloud sign-in. The docs build imports every
-# module, so code from pull requests (including forks) runs here; do not add secrets
-# or write permissions.
+# - Required check: "preview_docs"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: Generate Docs
 

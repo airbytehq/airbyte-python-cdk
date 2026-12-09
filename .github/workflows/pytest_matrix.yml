@@ -1,14 +1,8 @@
-# PyTest Matrix
+# Runs the full unit test suite on each supported Python version. On a pull request that does not
+# touch the code, the tests or the dependencies, the jobs pass without running tests.
 #
-# What it does: runs the full unit test suite (everything not marked `linting`, `super_slow`
-# or `flaky`) on each supported Python version, with a coverage report. On a pull request
-# that does not touch the code, the tests or the dependencies, the jobs pass without running tests.
-# When it runs: on every pull request, and on pushes to `main` that change the code, the tests
-# or the dependencies.
-# Required check it produces: "Pytest (All, Python 3.11, Ubuntu)".
-# Access: read-only token (it also reads the pull request's file list), no secrets, no cloud
-# sign-in. It runs code from pull requests, including forks, so do not add secrets or write
-# permissions here.
+# - Required check: "Pytest (All, Python 3.11, Ubuntu)"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: PyTest Matrix
 
