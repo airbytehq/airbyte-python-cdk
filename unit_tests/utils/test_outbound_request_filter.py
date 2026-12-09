@@ -9,6 +9,7 @@ from requests import PreparedRequest, Response, Session
 from requests.exceptions import InvalidURL, ProxyError
 from urllib3.util import connection
 
+from airbyte_cdk.logger import AirbyteLogFormatter
 from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
 from airbyte_cdk.utils.outbound_request_filter import (
     BlockedDestination,
@@ -565,8 +566,16 @@ def test_log_refused_destination_formats_address_and_rule_and_masks_secrets(
     finally:
         update_secrets([])
 
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [
+    warning_records = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in warning_records] == [
         "Outbound request refused: address metadata_or_link_local, scheme https, port 443, address 169.254.169.254",
-        "Outbound request refused: hostname other_policy, scheme https, port unknown, rule ****",
+        "Outbound request refused: hostname other_policy, scheme https, port unknown, rule secret-host.example",
     ]
+    formatter = AirbyteLogFormatter("%(message)s")
+    update_secrets(["secret-host.example"])
+    try:
+        formatted = formatter.format(warning_records[1])
+    finally:
+        update_secrets([])
+    assert "secret-host.example" not in formatted
+    assert "rule ****" in formatted

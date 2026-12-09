@@ -24,7 +24,6 @@ from requests.utils import resolve_proxies, select_proxy
 from urllib3.util import connection
 
 from airbyte_cdk.models import FailureType
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 VALID_URL_SCHEMES = frozenset({"https"})
@@ -85,7 +84,7 @@ def log_refused_destination(blocked: BlockedDestination) -> None:
         parts.append(f"address {blocked.blocked_address}")
     if blocked.matched_rule is not None:
         parts.append(f"rule {blocked.matched_rule}")
-    logging.getLogger("airbyte").warning(filter_secrets(", ".join(parts)))
+    logging.getLogger("airbyte").warning(", ".join(parts))
 
 
 @dataclass(frozen=True)
