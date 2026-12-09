@@ -795,6 +795,117 @@ def test_single_use_oauth_branch():
     assert authenticator._refresh_token_error_status_codes == (400,)
     assert authenticator._refresh_token_error_key == "error"
     assert authenticator._refresh_token_error_values == ("invalid_grant",)
+    assert authenticator._refresh_token_error_messages == {}
+
+
+def _create_oauth_authenticator_from_manifest(content, config=input_config):
+    parsed_manifest = YamlDeclarativeSource._parse(content)
+    resolved_manifest = resolver.preprocess_manifest(parsed_manifest)
+    authenticator_manifest = transformer.propagate_types_and_parameters(
+        "", resolved_manifest["authenticator"], {}
+    )
+    return factory.create_component(
+        model_type=OAuthAuthenticatorModel,
+        component_definition=authenticator_manifest,
+        config=config,
+    )
+
+
+def test_oauth_refresh_token_error_messages_only_keeps_default_gate(requests_mock):
+    content = """
+    authenticator:
+      type: OAuthAuthenticator
+      client_id: "some_client_id"
+      client_secret: "some_client_secret"
+      token_refresh_endpoint: "https://api.sendgrid.com/v3/auth"
+      refresh_token: "{{ config['apikey'] }}"
+      refresh_token_error_messages:
+        AADSTS50078: "Configured guidance."
+    """
+
+    authenticator = _create_oauth_authenticator_from_manifest(content)
+
+    assert isinstance(authenticator, DeclarativeOauth2Authenticator)
+    assert authenticator._refresh_token_error_status_codes == (400,)
+    assert authenticator._refresh_token_error_key == "error"
+    assert authenticator._refresh_token_error_values == (
+        "invalid_grant",
+        "invalid_permissions",
+    )
+    assert authenticator._refresh_token_error_messages == {"AADSTS50078": "Configured guidance."}
+
+    requests_mock.post(
+        "https://api.sendgrid.com/v3/auth",
+        status_code=400,
+        json={
+            "error": "invalid_grant",
+            "error_description": "AADSTS50078: MFA required.\r\nTrace ID: x",
+        },
+    )
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        authenticator.refresh_access_token()
+
+    assert (
+        exc_info.value.message == "Configured guidance. Provider error: invalid_grant: AADSTS50078"
+    )
+    assert exc_info.value.failure_type == FailureType.config_error
+
+
+def test_single_use_oauth_with_refresh_token_error_messages_keeps_default_gate():
+    single_use_input_config = {
+        "apikey": "verysecrettoken",
+        "repos": ["airbyte", "airbyte-cloud"],
+        "credentials": {"access_token": "access_token", "token_expiry_date": "1970-01-01"},
+    }
+    content = """
+    authenticator:
+      type: OAuthAuthenticator
+      client_id: "some_client_id"
+      client_secret: "some_client_secret"
+      token_refresh_endpoint: "https://api.sendgrid.com/v3/auth"
+      refresh_token: "{{ config['apikey'] }}"
+      refresh_token_error_messages:
+        AADSTS50078: "Configured guidance."
+      refresh_token_updater:
+        refresh_token_name: "the_refresh_token"
+        refresh_token_config_path:
+          - apikey
+    """
+
+    authenticator = _create_oauth_authenticator_from_manifest(content, single_use_input_config)
+
+    assert isinstance(authenticator, SingleUseRefreshTokenOauth2Authenticator)
+    assert authenticator._refresh_token_error_status_codes == (400,)
+    assert authenticator._refresh_token_error_key == "error"
+    assert authenticator._refresh_token_error_values == (
+        "invalid_grant",
+        "invalid_permissions",
+    )
+    assert authenticator._refresh_token_error_messages == {"AADSTS50078": "Configured guidance."}
+
+
+def test_oauth_refresh_token_error_messages_preserves_explicit_gate():
+    content = """
+    authenticator:
+      type: OAuthAuthenticator
+      client_id: "some_client_id"
+      client_secret: "some_client_secret"
+      token_refresh_endpoint: "https://api.sendgrid.com/v3/auth"
+      refresh_token: "{{ config['apikey'] }}"
+      refresh_token_error_status_codes: [422]
+      refresh_token_error_key: "errorCode"
+      refresh_token_error_values: ["refresh_invalid"]
+      refresh_token_error_messages:
+        AADSTS50078: "Configured guidance."
+    """
+
+    authenticator = _create_oauth_authenticator_from_manifest(content)
+
+    assert isinstance(authenticator, DeclarativeOauth2Authenticator)
+    assert authenticator._refresh_token_error_status_codes == (422,)
+    assert authenticator._refresh_token_error_key == "errorCode"
+    assert authenticator._refresh_token_error_values == ("refresh_invalid",)
+    assert authenticator._refresh_token_error_messages == {"AADSTS50078": "Configured guidance."}
 
 
 def test_list_based_stream_slicer_with_values_refd():
@@ -850,6 +961,53 @@ def test_list_based_stream_slicer_with_values_defined_in_config():
     for field in partition_router.request_option.field_path:
         assert isinstance(field, InterpolatedString)
     assert len(partition_router.request_option.field_path) == 2
+
+
+def test_substream_parent_streams_share_the_builder_request_deadline():
+    content = """
+    parent_stream:
+      type: DeclarativeStream
+      name: "parent"
+      primary_key: "id"
+      schema_loader:
+        type: InlineSchemaLoader
+        schema: {}
+      retriever:
+        type: SimpleRetriever
+        requester:
+          type: HttpRequester
+          url_base: "https://airbyte.io"
+          path: "parents"
+        record_selector:
+          type: RecordSelector
+          extractor:
+            type: DpathExtractor
+            field_path: []
+    partition_router:
+      type: SubstreamPartitionRouter
+      parent_stream_configs:
+        - stream: "#/parent_stream"
+          parent_key: id
+          partition_field: parent_id
+    """
+    parsed_manifest = YamlDeclarativeSource._parse(content)
+    resolved_manifest = resolver.preprocess_manifest(parsed_manifest)
+    partition_router_manifest = transformer.propagate_types_and_parameters(
+        "", resolved_manifest["partition_router"], {}
+    )
+    deadline = 12345.0
+
+    partition_router = ModelToComponentFactory(
+        emit_connector_builder_messages=True, builder_request_deadline=deadline
+    ).create_component(
+        model_type=SubstreamPartitionRouterModel,
+        component_definition=partition_router_manifest,
+        config=input_config,
+        stream_name="child_stream",
+    )
+
+    parent_stream = partition_router.parent_stream_configs[0].stream
+    assert get_retriever(parent_stream).requester._http_client._deadline == deadline
 
 
 def test_create_substream_partition_router():
@@ -4539,6 +4697,55 @@ def test_create_custom_retriever():
     assert isinstance(
         stream._stream_partition_generator._partition_factory._retriever, MyCustomRetriever
     )
+
+
+@pytest.mark.parametrize(
+    "backdate_line, expected",
+    [
+        pytest.param("", 0, id="omitted_defaults_to_zero"),
+        pytest.param("iat_backdate_seconds: 60", 60, id="set"),
+    ],
+)
+def test_create_jwt_authenticator_iat_backdate_seconds(backdate_line, expected):
+    manifest = f"""
+    authenticator:
+        type: JwtAuthenticator
+        secret_key: "secret"
+        algorithm: HS256
+        {backdate_line}
+    """
+    parsed_manifest = YamlDeclarativeSource._parse(manifest)
+    resolved_manifest = resolver.preprocess_manifest(parsed_manifest)
+    authenticator_manifest = transformer.propagate_types_and_parameters(
+        "", resolved_manifest["authenticator"], {}
+    )
+
+    authenticator = factory.create_component(
+        model_type=JwtAuthenticatorModel, component_definition=authenticator_manifest, config={}
+    )
+
+    assert isinstance(authenticator, JwtAuthenticator)
+    assert authenticator.iat_backdate_seconds == expected
+
+
+def test_create_jwt_authenticator_rejects_negative_iat_backdate_seconds():
+    manifest = """
+    authenticator:
+        type: JwtAuthenticator
+        secret_key: "secret"
+        algorithm: HS256
+        iat_backdate_seconds: -5
+    """
+    parsed_manifest = YamlDeclarativeSource._parse(manifest)
+    resolved_manifest = resolver.preprocess_manifest(parsed_manifest)
+    authenticator_manifest = transformer.propagate_types_and_parameters(
+        "", resolved_manifest["authenticator"], {}
+    )
+
+    with pytest.raises(ValidationError, match="iat_backdate_seconds"):
+        factory.create_component(
+            model_type=JwtAuthenticatorModel, component_definition=authenticator_manifest, config={}
+        )
 
 
 @freezegun.freeze_time("2021-01-01 00:00:00")

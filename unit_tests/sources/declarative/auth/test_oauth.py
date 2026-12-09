@@ -13,12 +13,17 @@ import freezegun
 import pytest
 import requests
 from requests import Response
+from requests_mock import Mocker
 
-from airbyte_cdk.models import FailureType
+from airbyte_cdk.models import FailureType, Level
 from airbyte_cdk.sources.declarative.auth import DeclarativeOauth2Authenticator
 from airbyte_cdk.sources.declarative.auth.jwt import JwtAuthenticator
+from airbyte_cdk.sources.message import InMemoryMessageRepository
+from airbyte_cdk.sources.streams.http.requests_native_auth.oauth import (
+    SingleUseRefreshTokenOauth2Authenticator,
+)
 from airbyte_cdk.test.mock_http import HttpMocker, HttpRequest, HttpResponse
-from airbyte_cdk.utils import AirbyteTracedException
+from airbyte_cdk.utils import AirbyteTracedException, airbyte_secrets_utils
 from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets, update_secrets
 from airbyte_cdk.utils.datetime_helpers import AirbyteDateTime, ab_datetime_now, ab_datetime_parse
 
@@ -37,6 +42,63 @@ config = {
     "access_token": "some_access_token",
 }
 parameters = {"refresh_token": "some_refresh_token"}
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_oauth_diagnostics_mask_credentials(
+    rotate: bool, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    endpoint = "https://oauth.example.com/token"
+    client_secret = "fake-client-credential"
+    old_refresh_token = "fake-prior-credential"
+    access_token = "fake-access-credential"
+    new_refresh_token = "fake-renewed-credential"
+    monkeypatch.setattr(
+        airbyte_secrets_utils, "__SECRETS_FROM_CONFIG", [client_secret, old_refresh_token]
+    )
+    repository = InMemoryMessageRepository(Level.DEBUG)
+    token_config = {"credentials": {"refresh_token": old_refresh_token}}
+    requests_mock.post(
+        endpoint,
+        json={
+            "access_token": access_token,
+            "expires_in": 1000,
+            "tokens": {"custom_refresh_key": new_refresh_token},
+        },
+    )
+
+    if rotate:
+        authenticator = SingleUseRefreshTokenOauth2Authenticator(
+            token_config,
+            token_refresh_endpoint=endpoint,
+            client_id="example-client",
+            client_secret=client_secret,
+            refresh_token_name="custom_refresh_key",
+            message_repository=repository,
+            emit_control_message_to_message_repository=True,
+        )
+        authenticator.refresh_and_set_access_token()
+        assert token_config["credentials"]["refresh_token"] == new_refresh_token
+    else:
+        declarative_authenticator = DeclarativeOauth2Authenticator(
+            token_refresh_endpoint=endpoint,
+            client_id="example-client",
+            client_secret=client_secret,
+            refresh_token=old_refresh_token,
+            refresh_token_name="custom_refresh_key",
+            message_repository=repository,
+            config=token_config,
+            parameters={},
+        )
+        refreshed_access_token, _ = declarative_authenticator.refresh_access_token()
+        assert refreshed_access_token == access_token
+
+    (message,) = [entry.log.message for entry in repository.consume_queue() if entry.log]
+    assert json.loads(message)["http"]["type"] == "AUTH"
+    assert not any(
+        credential in message
+        for credential in (client_secret, old_refresh_token, access_token, new_refresh_token)
+    )
 
 
 class TestOauth2Authenticator:
@@ -788,7 +850,9 @@ class TestOauth2Authenticator:
             oauth.refresh_access_token()
 
         assert exc_info.value.failure_type == FailureType.config_error
-        assert exc_info.value.message.startswith("Refresh token was rejected by the OAuth provider")
+        assert exc_info.value.message.startswith(
+            "Refresh token was rejected by the OAuth provider (invalid, expired, or already used)"
+        )
         # Only the provider code is surfaced, so the echoed credentials cannot reach the
         # user-facing message at all -- they are absent by construction, not merely masked.
         assert exc_info.value.message.endswith("Provider error: invalid_grant: AADSTS50173")
@@ -801,6 +865,36 @@ class TestOauth2Authenticator:
         for message in (exc_info.value.message, exc_info.value.internal_message):
             assert parameters["refresh_token"] not in message
             assert config["client_secret"] not in message
+
+    def test_refresh_access_token_rejected_uses_configured_message(self, requests_mock):
+        oauth = DeclarativeOauth2Authenticator(
+            token_refresh_endpoint="{{ config['refresh_endpoint'] }}",
+            client_id="{{ config['client_id'] }}",
+            client_secret="{{ config['client_secret'] }}",
+            refresh_token="{{ parameters['refresh_token'] }}",
+            config=config,
+            parameters=parameters,
+            refresh_token_error_status_codes=(400,),
+            refresh_token_error_key="error",
+            refresh_token_error_values=("invalid_grant", "invalid_permissions"),
+            refresh_token_error_messages={"AADSTS50173": "Configured guidance."},
+        )
+        requests_mock.post(
+            config["refresh_endpoint"],
+            status_code=400,
+            json={
+                "error": "invalid_grant",
+                "error_description": "AADSTS50173: Grant revoked.\r\nTrace ID: x",
+            },
+        )
+
+        with pytest.raises(AirbyteTracedException) as exc_info:
+            oauth.refresh_access_token()
+
+        assert exc_info.value.message == (
+            "Configured guidance. Provider error: invalid_grant: AADSTS50173"
+        )
+        assert exc_info.value.failure_type == FailureType.config_error
 
 
 def mock_request(method, url, data, headers, **kwargs):

@@ -3,10 +3,41 @@
 #
 
 import json
+import urllib.request
+from unittest.mock import Mock
 
 import pytest
+from referencing.exceptions import Unresolvable
 
 from airbyte_cdk.sources.utils.transform import TransformConfig, TypeTransformer
+
+
+@pytest.mark.parametrize(
+    "uri", ["https://schemas.example.invalid/record.json", "file:///record.json"]
+)
+def test_transform_does_not_retrieve_external_schema_resources(monkeypatch, uri):
+    urlopen = Mock()
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    transformer = TypeTransformer(TransformConfig.DefaultSchemaNormalization)
+
+    with pytest.raises(Unresolvable):
+        transformer.transform({}, {"$ref": uri})
+
+    urlopen.assert_not_called()
+
+
+def test_transform_resolves_in_document_schema_references():
+    transformer = TypeTransformer(TransformConfig.DefaultSchemaNormalization)
+    record = {"id": "1"}
+    schema = {
+        "definitions": {"record": {"properties": {"id": {"type": "integer"}}}},
+        "$ref": "#/definitions/record",
+    }
+
+    transformer.transform(record, schema)
+
+    assert record == {"id": 1}
+
 
 SIMPLE_SCHEMA = {"type": "object", "properties": {"value": {"type": "string"}}}
 COMPLEX_SCHEMA = {

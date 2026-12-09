@@ -1621,6 +1621,22 @@ class RequestBodyGraphQlQuery(BaseModel):
     query: str = Field(..., description="The GraphQL query to be executed")
 
 
+class ValidateRegex(BaseModel):
+    type: Literal["ValidateRegex"]
+    pattern: str = Field(
+        ...,
+        description="Python regular expression that must match the entire string value. Shorthand character classes such as \\d, \\w, and \\s are Unicode-aware by default. For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.",
+        examples=["[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"],
+        title="Pattern",
+    )
+    error_message: Optional[str] = Field(
+        None,
+        description="Optional guidance for correcting an invalid value.",
+        examples=["Enter a single tenant label."],
+        title="Error Message",
+    )
+
+
 class ValidateAdheresToSchema(BaseModel):
     type: Literal["ValidateAdheresToSchema"]
     base_schema: Union[str, Dict[str, Any]] = Field(
@@ -2053,6 +2069,13 @@ class JwtAuthenticator(BaseModel):
         examples=[1200, 3600],
         title="Token Duration",
     )
+    iat_backdate_seconds: Optional[int] = Field(
+        0,
+        description="Number of seconds to move the `iat` (issued at) and `nbf` (not before) claims into the past, so a small clock difference between this machine and the API server does not make the token look issued in the future. `exp` is not moved. Only set this when the API recommends it.",
+        examples=[60],
+        ge=0,
+        title="Issued-At Backdate",
+    )
     header_prefix: Optional[str] = Field(
         None,
         description="The prefix to be used within the Authentication header.",
@@ -2240,6 +2263,16 @@ class OAuthAuthenticator(BaseModel):
         description='List of values to check for exception during token refresh process. Used to check if the error found in the response matches the key from the Refresh Token Error Key field (e.g. response={"error": "invalid_grant"}). Only responses with one of the error status code and containing an error value will be flagged as a config error',
         examples=[["invalid_grant", "invalid_permissions"]],
         title="Refresh Token Error Values",
+    )
+    refresh_token_error_messages: Optional[Dict[str, str]] = Field(
+        None,
+        description="Fixed user-facing messages for refresh token errors. Keys are matched in order against the provider error code leading error_description (a token such as ABC12345 followed by a word boundary), the whitespace-normalized full error_description, then the OAuth error value; the first match replaces the default re-authentication guidance, and the provider error detail is still appended. Only applies to responses already flagged as config errors by Refresh Token Error Status Codes, Refresh Token Error Key and Refresh Token Error Values (or their defaults); it does not flag any additional responses. Values are used verbatim, without interpolation, so the message is identical on every attempt.",
+        examples=[
+            {
+                "invalid_grant": "The refresh token expired or was revoked. Re-authenticate this source to restore syncs."
+            }
+        ],
+        title="Refresh Token Error Messages",
     )
     refresh_token_updater: Optional[RefreshTokenUpdater] = Field(
         None,
@@ -2504,10 +2537,12 @@ class DpathValidator(BaseModel):
         ],
         title="Field Path",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The condition that the specified config value will be evaluated against",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The condition that the specified config value will be evaluated against",
+            title="Validation Strategy",
+        )
     )
 
 
@@ -2970,6 +3005,55 @@ class FileUploader(BaseModel):
             "{{ record.id }}_{{ record.file_name }}/",
         ],
     )
+    max_file_size_bytes: Optional[int] = Field(
+        None,
+        ge=1,
+        description="Maximum number of bytes per downloaded file. Defaults to 1500000000. Builder test reads never exceed 10485760 bytes per file.",
+    )
+    allowed_extensions: Optional[List[str]] = Field(
+        None,
+        description="Allowed final filename extensions (case-insensitive, optional leading dot). Requires a matching file signature. Supported extensions are gif, gz, jpeg, jpg, pdf, png, tif, tiff, and zip.",
+    )
+    allowed_content_types: Optional[List[str]] = Field(
+        None,
+        description="Allowed HTTP Content-Type media types (case-insensitive, parameters ignored). Requires a matching file signature. Supported types are application/gzip, application/pdf, application/zip, image/gif, image/jpeg, image/png, and image/tiff.",
+    )
+    parameters: Optional[Dict[str, Any]] = Field(None, alias="$parameters")
+
+
+class SyncTokenCursor(BaseModel):
+    class Config:
+        extra = Extra.allow
+
+    type: Literal["SyncTokenCursor"]
+    token_path: List[str] = Field(
+        ...,
+        description="Path to the next token in the decoded response that ends a pagination pass. The value must be a string or an integer, and is stored and sent as a string. A missing, null or empty value means the response carried no token.",
+        examples=[["syncToken"], ["nextSyncToken"], ["meta", "sync_token"]],
+        title="Token Path",
+    )
+    token_option: RequestOption = Field(
+        ...,
+        description="Where to send the stored token on each request of a pass: the JSON body, the query string, a header or the form body.",
+        title="Send Token In",
+    )
+    completion_condition: Optional[str] = Field(
+        None,
+        description="Must be true on the last response of a pass for its token to be committed. Defaults to a token being present at token_path. Set it when the API repeats the old token on intermediate pages or returns a position on every page.",
+        examples=["{{ not response.moreDataAvailable }}"],
+        title="Completion Condition",
+    )
+    initial_token: Optional[str] = Field(
+        None,
+        description='Value to send when no token is stored, for an API that needs one to start a full pass, such as Todoist\'s "*". When unset, nothing is sent.',
+        examples=["*"],
+        title="Initial Token",
+    )
+    cursor_field: Optional[str] = Field(
+        None,
+        description="Optional top-level record field advertised as the stream's cursor, so destinations can order versions of a record when deduplicating. It is never used to filter records or to build state.",
+        title="Destination Cursor Field",
+    )
     parameters: Optional[Dict[str, Any]] = Field(None, alias="$parameters")
 
 
@@ -2984,7 +3068,9 @@ class DeclarativeStream(BaseModel):
         description="Component used to coordinate how records are extracted across stream slices and request pages.",
         title="Retriever",
     )
-    incremental_sync: Optional[Union[DatetimeBasedCursor, IncrementingCountCursor]] = Field(
+    incremental_sync: Optional[
+        Union[DatetimeBasedCursor, IncrementingCountCursor, SyncTokenCursor]
+    ] = Field(
         None,
         description="Component used to fetch data incrementally based on a time field in the data.",
         title="Incremental Sync",

@@ -122,6 +122,8 @@ class ConcurrentPerPartitionCursor(Cursor):
 
     DEFAULT_MAX_PARTITIONS_NUMBER = 25_000
     SWITCH_TO_GLOBAL_LIMIT = 10_000
+    # Minimum number of seconds between two state messages emitted when a partition closes.
+    STATE_EMIT_INTERVAL_SECONDS: float = 600
     _NO_STATE: Mapping[str, Any] = {}
     _NO_CURSOR_STATE: Mapping[str, Any] = {}
     _GLOBAL_STATE_KEY = "state"
@@ -191,11 +193,16 @@ class ConcurrentPerPartitionCursor(Cursor):
         # FIXME this is a temporary field the time of the migration from declarative cursors to concurrent ones
         self._attempt_to_create_cursor_if_not_provided = attempt_to_create_cursor_if_not_provided
         self._synced_some_data = False
+        self._finished_generating_slices = False
         self._logged_regarding_datetime_format_error = False
 
     @property
     def cursor_field(self) -> CursorField:
         return self._cursor_field
+
+    @property
+    def partition_router(self) -> PartitionRouter:
+        return self._partition_router
 
     @property
     def state(self) -> MutableMapping[str, Any]:
@@ -273,23 +280,45 @@ class ConcurrentPerPartitionCursor(Cursor):
         """
         The platform expects at least one state message on successful syncs. Hence, whatever happens, we expect this method to be
         called.
+
+        If the stream did not complete (a partition was never closed, or slice generation stopped early), the global cursor is not
+        advanced, because partitions that were never generated have not been read up to it. If the state then holds no
+        checkpoint, nothing is emitted. Such a state records no progress, but it is not empty, so the next attempt would treat
+        the stream as already synced once: a StateDelegatingStream would switch to its incremental stream and never read the
+        slices this attempt missed. This covers global-cursor streams; in per-partition mode the cursor of every generated
+        partition reports its start value, so the state is still emitted.
+
+        If slice generation stopped early, the parent state is not refreshed from the partition router: the router may already have closed a parent slice whose last child slice was never generated, so only the parent state recorded by `_check_and_update_parent_state` for closed child partitions is kept.
         """
-        if not any(
+        all_partitions_closed = not any(
             semaphore_item[1]._value for semaphore_item in self._semaphore_per_partition.items()
-        ):
-            if self._synced_some_data:
+        )
+        stream_completed = all_partitions_closed and self._finished_generating_slices
+        if all_partitions_closed:
+            if self._synced_some_data and stream_completed:
                 # we only update those if we actually synced some data
                 self._global_cursor = self._new_global_cursor
                 self._lookback_window = self._timer.finish()
-            self._parent_state = self._partition_router.get_stream_state()
+            if stream_completed:
+                self._parent_state = self._partition_router.get_stream_state()
+        if not stream_completed and not self._has_checkpoint():
+            return
         self._emit_state_message(throttle=False)
+
+    def _has_checkpoint(self) -> bool:
+        state = self.state
+        return bool(
+            state.get(self._GLOBAL_STATE_KEY)
+            or state.get(self._PERPARTITION_STATE_KEY)
+            or state.get("parent_state")
+        )
 
     def _throttle_state_message(self) -> Optional[float]:
         """
-        Throttles the state message emission to once every 600 seconds.
+        Throttles the state message emission to once every `STATE_EMIT_INTERVAL_SECONDS` seconds.
         """
         current_time = time.time()
-        if current_time - self._last_emission_time <= 600:
+        if current_time - self._last_emission_time <= self.STATE_EMIT_INTERVAL_SECONDS:
             return None
         return current_time
 
@@ -323,6 +352,7 @@ class ConcurrentPerPartitionCursor(Cursor):
             slices, self._partition_router.get_stream_state
         ):
             yield from self._generate_slices_from_partition(partition, parent_state)
+        self._finished_generating_slices = True
 
     def _generate_slices_from_partition(
         self, partition: StreamSlice, parent_state: Mapping[str, Any]
