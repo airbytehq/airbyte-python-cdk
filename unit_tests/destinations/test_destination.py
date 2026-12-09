@@ -636,9 +636,8 @@ class TestOutboundRequestFilter:
     ) -> None:
         monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
         dest = _StubHttpDestination()
-        secret = "super-secret-api-key-98765"
-        config_path = tmp_path / "secret_config.json"
-        write_file(config_path, {"url": "https://127.0.0.1/", "api_key": secret})
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {"url": "https://127.0.0.1/", "api_key": "abcd1234"})
 
         try:
             with caplog.at_level(logging.WARNING, logger="airbyte"):
@@ -656,7 +655,7 @@ class TestOutboundRequestFilter:
         warning_text = warning_records[0].getMessage()
         assert "Outbound request refused:" in warning_text
         assert "127.0.0.1" in warning_text
-        assert secret not in warning_text
+        assert "abcd1234" not in warning_text
 
     def test_cloud_check_refuses_configured_proxy_as_config_error(
         self,
