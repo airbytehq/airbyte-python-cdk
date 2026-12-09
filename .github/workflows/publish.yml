@@ -1,9 +1,19 @@
-# This workflow builds the python package.
-
-# When run from a release tag or a workflow dispatch, it also publishes to PyPI and DockerHub.
-# airbyte-platform-internal picks up new releases for the Connector Builder on its own.
-# Note: We may want to rename this file at some point. However, if we rename the workflow file name,
-# we have to also update the Trusted Publisher settings on PyPI.
+# CDK Publish
+#
+# What it does: builds the Python package, then publishes it to PyPI and publishes the
+# source-declarative-manifest and manifest-server images to Docker Hub. airbyte-platform-internal
+# picks up new releases for the Connector Builder on its own.
+# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases), and when
+# started from `main` by the `/prerelease` PR comment or by hand (a prerelease; the `pr` input
+# builds that PR's latest commit). The inputs choose which publish jobs run.
+# Required checks it produces: none.
+# Access: PyPI trusted publishing (`PyPi` environment), Docker Hub sign-in through OIDC
+# (`DockerHub`), and the `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for
+# approval from a dev-apis member. The build job is read-only and runs a PR's code for
+# prereleases; keep secrets out of it.
+# Caches: no job here restores a GitHub Actions cache. What this workflow builds is published, so
+# it must not reuse files that another run saved. Keep it that way when adding or updating actions.
+# Renaming this file also needs the Trusted Publisher settings on PyPI updated.
 
 name: CDK Publish
 permissions:
@@ -155,11 +165,28 @@ jobs:
             echo "IS_PRERELEASE=true" >> $GITHUB_OUTPUT
           fi
 
-      - uses: hynek/build-and-inspect-python-package@v2.18.0
+      # Build with uv directly, without a cache. The package is inspected on every PR and push to
+      # main by "Build and Inspect Python Package" (pytest_fast.yml), and the PyPI publish step
+      # runs `twine check` before uploading.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6.1.0
+        with:
+          version: "0.13.6"
+          # sha256 of uv-x86_64-unknown-linux-gnu.tar.gz for this version
+          checksum: "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645"
+          enable-cache: false
+
+      - name: Build the package
         env:
           # Pass in the evaluated version from the previous step
           # More info: https://github.com/mtkennerly/poetry-dynamic-versioning#user-content-environment-variables
           POETRY_DYNAMIC_VERSIONING_BYPASS: ${{ env.VERSION || '0.0.0dev0'}}
+        run: |
+          # Timestamps from the last commit, for reproducible builds
+          SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
+          export SOURCE_DATE_EPOCH
+          uv build --out-dir /tmp/baipp/dist
+          ls -l /tmp/baipp/dist
 
       - uses: actions/upload-artifact@v4.6.2
         with:
@@ -274,9 +301,13 @@ jobs:
 
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
+        with:
+          cache-binary: false
 
       - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
         # Defined here, not in the checked-out code, and run before the Docker Hub login,
@@ -368,9 +399,13 @@ jobs:
 
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
+        with:
+          cache-binary: false
 
       - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
         # Defined here, not in the checked-out code, and run before the Docker Hub login,
