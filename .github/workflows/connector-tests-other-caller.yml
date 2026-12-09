@@ -1,0 +1,23 @@
+# TEST ONLY, do not merge: a different caller file. The vault permission names
+# `connector-tests.yml` as the caller, so the secrets must be refused here.
+name: Test Connectors (other caller, do not merge)
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+
+permissions:
+  contents: read
+
+jobs:
+  other_caller:
+    name: "Other caller: source-pokeapi"
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    uses: airbytehq/airbyte-python-cdk/.github/workflows/test-connector.yml@main
+    with:
+      connector: source-pokeapi
