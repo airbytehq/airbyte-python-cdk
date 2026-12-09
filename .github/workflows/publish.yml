@@ -1,11 +1,19 @@
-# This workflow builds the python package.
-
-# When run from a release tag or a workflow dispatch, it also publishes to PyPI and DockerHub along
-# with bumping the Connector Builder pinned version.
-# Note: We may want to rename this file at some point. However, if we rename the workflow file name,
-# we have to also update the Trusted Publisher settings on PyPI.
-# Caches: no job here restores a GitHub Actions cache. What this workflow builds is published, so it
-# must not reuse files that another run saved. Keep it that way when adding or updating actions.
+# CDK Publish
+#
+# What it does: builds the Python package, then publishes it to PyPI, publishes the
+# source-declarative-manifest and manifest-server images to Docker Hub, and opens a PR in
+# airbyte-platform-internal to bump the CDK version the Connector Builder uses.
+# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases), and when
+# started from `main` by the `/prerelease` PR comment or by hand (a prerelease; the `pr` input
+# builds that PR's latest commit). The inputs choose which publish jobs run.
+# Required checks it produces: none.
+# Access: PyPI trusted publishing (`PyPi` environment), Docker Hub sign-in through OIDC
+# (`DockerHub`), the octavia-bot GitHub App key for the Builder PR (`Connector Builder`), and the
+# `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for approval from a dev-apis
+# member. The build job is read-only and runs a PR's code for prereleases; keep secrets out of it.
+# Caches: no job here restores a GitHub Actions cache. What this workflow builds is published, so
+# it must not reuse files that another run saved. Keep it that way when adding or updating actions.
+# Renaming this file also needs the Trusted Publisher settings on PyPI updated.
 
 name: CDK Publish
 permissions:
