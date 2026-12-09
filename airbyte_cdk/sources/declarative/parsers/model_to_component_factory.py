@@ -1273,8 +1273,8 @@ class ModelToComponentFactory:
             declarative_stream.parameters,  # type: ignore # different type is expected here Mapping[str, Any], got Dict[str, Any]
         )
 
-    @staticmethod
     def create_per_partition_to_global_state_migration(
+        self,
         model: PerPartitionToGlobalStateMigrationModel,
         config: Mapping[str, Any],
         declarative_stream: DeclarativeStreamModel,
@@ -1313,9 +1313,19 @@ class ModelToComponentFactory:
                 "cursor: a GroupingPartitionRouter, or `global_substream_cursor: true` on the incremental_sync."
             )
 
-        cursor_field = InterpolatedString.create(
-            incremental_sync.cursor_field, parameters=incremental_sync.parameters or {}
-        ).eval(config=config)
+        # Resolve the cursor field like the runtime cursor does, so state keyed by a catalog-defined field is found.
+        catalog_cursor_field = self._get_catalog_defined_cursor_field(
+            stream_name=declarative_stream.name or "",
+            allow_catalog_defined_cursor_field=incremental_sync.allow_catalog_defined_cursor_field
+            or False,
+        )
+        cursor_field = (
+            catalog_cursor_field.cursor_field_key
+            if catalog_cursor_field
+            else InterpolatedString.create(
+                incremental_sync.cursor_field, parameters=incremental_sync.parameters or {}
+            ).eval(config=config)
+        )
         state_converter = CustomFormatConcurrentStreamStateConverter(
             datetime_format=incremental_sync.datetime_format,
             input_datetime_formats=list(incremental_sync.cursor_datetime_formats or []),

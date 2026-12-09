@@ -1108,7 +1108,9 @@ definitions:
       'Moves a stream that saved one cursor per partition onto its global cursor and drops the per-partition entries.
       Use it when the stream''s manifest asks for a global cursor (a GroupingPartitionRouter, or `global_substream_cursor: true`) but connections still hold per-partition state, which otherwise takes precedence.
       The new global cursor is the oldest of the saved global `state` and every partition''s cursor, so no partition moves forward; this costs a one-time re-read from that point.
-      State without a global `state`, or with a cursor value that cannot be parsed, is left unchanged.
+      A partition that never returned a record keeps the start value as its cursor, so one such partition makes the re-read start from the beginning for every partition. Re-read records are duplicates unless the destination deduplicates by primary key.
+      State without a global `state`, or with a partition cursor that is missing or cannot be parsed, is left unchanged.
+      A custom partition router is accepted only with `global_substream_cursor: true`, even when it extends GroupingPartitionRouter.
 
       Example input state:
       {

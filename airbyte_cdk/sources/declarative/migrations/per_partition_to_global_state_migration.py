@@ -23,10 +23,12 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     The new global cursor is the oldest of the saved global `state` and every partition's cursor, so no partition
     moves forward. A partition's cursor can be behind the global one because it was not read in the last completed
     sync (for example its parent did not change) or because it had no newer records; both are kept safe by starting
-    from the oldest. The cost is a one-time re-read from that point, deduplicated by primary key downstream.
+    from the oldest. The cost is a one-time re-read from that point. A partition that never returned a record keeps
+    the stream's start value as its cursor, so a single such partition makes that re-read start from the beginning
+    for every partition. Re-read records arrive as duplicates unless the destination deduplicates by primary key.
 
-    State is left unchanged when it has no global `state`, or when a cursor value cannot be parsed, because the
-    migration could not tell how far each partition was read.
+    State is left unchanged when it has no global `state`, or when a partition has no cursor value or a value that
+    cannot be parsed, because the migration could not tell how far each partition was read.
 
     Example input state:
     {
@@ -69,16 +71,17 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     def _oldest_cursor_value(self, stream_state: Mapping[str, Any]) -> Optional[Any]:
         """
         Returns the saved cursor value (as written) that parses to the oldest datetime across the global state and
-        every partition, or None if there is no global cursor value or any value cannot be parsed.
+        every partition, or None if the global state or any partition has no cursor value, or any value cannot be parsed.
         """
         global_state = stream_state.get(_GLOBAL_STATE_KEY) or {}
         if self._cursor_field not in global_state:
             return None
-        values = [global_state[self._cursor_field]] + [
-            entry["cursor"][self._cursor_field]
-            for entry in stream_state.get(_PER_PARTITION_STATE_KEY) or []
-            if self._cursor_field in (entry.get("cursor") or {})
-        ]
+        values = [global_state[self._cursor_field]]
+        for entry in stream_state.get(_PER_PARTITION_STATE_KEY) or []:
+            partition_cursor = entry.get("cursor") or {}
+            if self._cursor_field not in partition_cursor:
+                return None
+            values.append(partition_cursor[self._cursor_field])
         try:
             return min(values, key=lambda value: self._parse_cursor_value(str(value)))
         except ValueError:

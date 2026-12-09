@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import freezegun
 import pytest
 
+import airbyte_cdk
 from airbyte_cdk.models import (
     AirbyteMessage,
     AirbyteStateBlob,
@@ -74,11 +75,18 @@ _PER_PARTITION_STATE = {
 }
 
 
-def _migration() -> PerPartitionToGlobalStateMigration:
+def _migration(datetime_format: str = "%Y-%m-%d") -> PerPartitionToGlobalStateMigration:
     return PerPartitionToGlobalStateMigration(
         cursor_field="updated_at",
-        parse_cursor_value=CustomFormatConcurrentStreamStateConverter("%Y-%m-%d").parse_timestamp,
+        parse_cursor_value=CustomFormatConcurrentStreamStateConverter(
+            datetime_format
+        ).parse_timestamp,
     )
+
+
+def test_the_migration_is_exported_from_the_top_level_package() -> None:
+    assert "PerPartitionToGlobalStateMigration" in airbyte_cdk.__all__
+    assert airbyte_cdk.PerPartitionToGlobalStateMigration is PerPartitionToGlobalStateMigration
 
 
 def test_migrate_starts_from_the_oldest_cursor_and_drops_the_per_partition_entries() -> None:
@@ -98,8 +106,8 @@ def test_migrate_keeps_the_global_state_when_no_partition_is_behind_it() -> None
     state = {
         "use_global_cursor": False,
         "states": [
-            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-20"}},
-            {"partition": {"id": "b"}, "cursor": {}},
+            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-25"}},
+            {"partition": {"id": "b"}, "cursor": {"updated_at": "2024-08-21"}},
         ],
         "state": {"updated_at": "2024-08-20"},
     }
@@ -108,6 +116,24 @@ def test_migrate_keeps_the_global_state_when_no_partition_is_behind_it() -> None
         "use_global_cursor": True,
         "state": {"updated_at": "2024-08-20"},
     }
+
+
+@pytest.mark.parametrize(
+    "partition_cursor_value",
+    [
+        # "1000" sorts before "999" as text, so this only passes when values are compared as datetimes.
+        pytest.param("999", id="string_epoch"),
+        pytest.param(999, id="int_epoch"),
+    ],
+)
+def test_migrate_picks_the_chronologically_oldest_value(partition_cursor_value: Any) -> None:
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": partition_cursor_value}}],
+        "state": {"updated_at": "1000"},
+    }
+
+    assert _migration("%s").migrate(state)["state"] == {"updated_at": partition_cursor_value}
 
 
 def test_migrated_state_is_not_migrated_again() -> None:
@@ -159,6 +185,14 @@ def test_state_without_the_use_global_cursor_flag_is_migrated() -> None:
             },
             id="unparseable_partition_cursor",
         ),
+        pytest.param(
+            {**_PER_PARTITION_STATE, "states": [{"partition": {"id": "a"}, "cursor": {}}]},
+            id="empty_partition_cursor",
+        ),
+        pytest.param(
+            {**_PER_PARTITION_STATE, "states": [{"partition": {"id": "a"}}]},
+            id="partition_without_cursor",
+        ),
         pytest.param({"updated_at": "2024-08-20"}, id="plain_cursor_state"),
         pytest.param({"a": {"updated_at": "2024-08-01"}}, id="legacy_per_partition_state"),
     ],
@@ -206,17 +240,75 @@ def _datetime_cursor(**overrides: Any) -> DatetimeBasedCursorModel:
 def test_factory_builds_the_migration_on_streams_with_a_global_cursor(
     retriever: Any, incremental_sync: DatetimeBasedCursorModel
 ) -> None:
+    migration = _factory_migration(retriever, incremental_sync)
+
+    assert migration.migrate(_PER_PARTITION_STATE)["state"] == {"updated_at": "2024-08-01"}
+
+
+def _factory_migration(
+    retriever: Any,
+    incremental_sync: DatetimeBasedCursorModel,
+    factory: Optional[ModelToComponentFactory] = None,
+) -> PerPartitionToGlobalStateMigration:
     stream = MagicMock(
         spec=DeclarativeStreamModel, retriever=retriever, incremental_sync=incremental_sync
     )
-
-    migration = ModelToComponentFactory.create_per_partition_to_global_state_migration(
+    stream.name = "children"
+    return (factory or ModelToComponentFactory()).create_per_partition_to_global_state_migration(
         PerPartitionToGlobalStateMigrationModel(type="PerPartitionToGlobalStateMigration"),
         {},
         declarative_stream=stream,
     )
 
-    assert migration.migrate(_PER_PARTITION_STATE)["state"] == {"updated_at": "2024-08-01"}
+
+_GROUPED_RETRIEVER = SimpleRetrieverModel.construct(
+    partition_router=GroupingPartitionRouterModel.construct()
+)
+
+
+def test_factory_resolves_an_interpolated_cursor_field_and_every_cursor_datetime_format() -> None:
+    incremental_sync = _datetime_cursor(
+        cursor_field="{{ parameters.cursor }}",
+        cursor_datetime_formats=["%Y-%m-%dT%H:%M:%SZ"],
+        **{"$parameters": {"cursor": "modified_at"}},
+    )
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"modified_at": "2024-08-01T00:00:00Z"}}],
+        "state": {"modified_at": "2024-08-20"},
+    }
+
+    migration = _factory_migration(_GROUPED_RETRIEVER, incremental_sync)
+
+    assert migration.migrate(state)["state"] == {"modified_at": "2024-08-01T00:00:00Z"}
+
+
+def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:
+    catalog = ConfiguredAirbyteCatalog(
+        streams=[
+            ConfiguredAirbyteStream(
+                stream=AirbyteStream(
+                    name="children", json_schema={}, supported_sync_modes=[SyncMode.incremental]
+                ),
+                sync_mode=SyncMode.incremental,
+                destination_sync_mode=DestinationSyncMode.append,
+                cursor_field=["created_at"],
+            )
+        ]
+    )
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"created_at": "2024-08-01"}}],
+        "state": {"created_at": "2024-08-20"},
+    }
+
+    migration = _factory_migration(
+        _GROUPED_RETRIEVER,
+        _datetime_cursor(allow_catalog_defined_cursor_field=True),
+        ModelToComponentFactory(configured_catalog=catalog),
+    )
+
+    assert migration.migrate(state)["state"] == {"created_at": "2024-08-01"}
 
 
 def _without_partition_router(stream: dict[str, Any]) -> None:
@@ -236,6 +328,11 @@ def _without_incremental_sync(stream: dict[str, Any]) -> None:
 def _with_ungrouped_partitions(stream: dict[str, Any]) -> None:
     router = stream["retriever"]["partition_router"]
     stream["retriever"]["partition_router"] = router["underlying_partition_router"]
+
+
+def _with_global_substream_cursor(stream: dict[str, Any]) -> None:
+    _with_ungrouped_partitions(stream)
+    stream["incremental_sync"]["global_substream_cursor"] = True
 
 
 @pytest.mark.parametrize(
@@ -380,8 +477,13 @@ def _read_children(
     state_migrations: Optional[List[Mapping[str, Any]]],
     stream_state: Mapping[str, Any],
     since: str,
+    customize_stream: Optional[Callable[[dict[str, Any]], None]] = None,
+    requested_ids: tuple[str, ...] = ("a,b", "c"),
 ) -> tuple[List[Mapping[str, Any]], Mapping[str, Any]]:
-    source = _source(_child_stream(state_migrations), stream_state)
+    stream = copy.deepcopy(dict(_child_stream(state_migrations)))
+    if customize_stream:
+        customize_stream(stream)
+    source = _source(stream, stream_state)
     catalog = _CATALOG
     state = _state(stream_state)
 
@@ -390,8 +492,7 @@ def _read_children(
             HttpRequest("https://api.example.com/parents"),
             HttpResponse(json.dumps([{"id": "a"}, {"id": "b"}, {"id": "c"}]), 200),
         )
-        # The oldest saved cursor ("a", 2024-08-01) minus the one-day lookback, for both groups.
-        for ids in ("a,b", "c"):
+        for ids in requested_ids:
             http_mocker.get(
                 HttpRequest(
                     "https://api.example.com/children",
@@ -437,6 +538,21 @@ def test_grouped_stream_with_the_migration_reads_from_the_oldest_cursor_and_keep
     assert final_state["use_global_cursor"] is True
     assert "states" not in final_state
     assert final_state["state"] == {"updated_at": "2024-09-01"}
+
+
+@freezegun.freeze_time("2024-09-10T00:00:00")
+def test_global_substream_cursor_stream_with_the_migration_reads_from_the_oldest_cursor() -> None:
+    records, final_state = _read_children(
+        [{"type": "PerPartitionToGlobalStateMigration"}],
+        _PER_PARTITION_STATE,
+        since="2024-07-31",
+        customize_stream=_with_global_substream_cursor,
+        requested_ids=("a", "b", "c"),
+    )
+
+    assert sorted(record["id"] for record in records) == ["a-1", "b-1", "c-1"]
+    assert final_state["use_global_cursor"] is True
+    assert "states" not in final_state
 
 
 @freezegun.freeze_time("2024-09-10T00:00:00")
