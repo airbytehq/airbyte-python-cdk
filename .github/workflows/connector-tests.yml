@@ -76,6 +76,9 @@ jobs:
           # - source-amplitude
           - source-intercom
           - source-pokeapi
+          # TEST ONLY, do not merge: source-amplitude is outside the connectors the vault
+          # permission covers, so its secrets fetch must be refused.
+          - source-amplitude
           # CDK Tests cannot build the Connector object (constructor args not optional).
           # - source-zendesk-support
 
