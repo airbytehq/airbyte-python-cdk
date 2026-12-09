@@ -189,7 +189,8 @@ def test_non_global_addresses_are_rejected(mocker, address):
     with pytest.raises(AirbyteTracedException) as exc_info:
         _validate_prepared_request(_request("https://target.example/"))
     assert exc_info.value.internal_message
-    assert address in exc_info.value.internal_message
+    # Compare against Python's own spelling: older versions print "::ffff:127.0.0.1" as "::ffff:7f00:1".
+    assert str(ipaddress.ip_address(address)) in exc_info.value.internal_message
 
 
 def test_any_denied_address_rejects_a_mixed_ipv4_ipv6_response(mocker):
