@@ -44,6 +44,9 @@ jobs:
               - 'pyproject.toml'
             file-based:
               - 'airbyte_cdk/sources/file_based/**'
+              # When a source class takes the catalog, config and state, the standard tests build it
+              # with them. Of the tested connectors, only source-google-drive has such a class.
+              - 'airbyte_cdk/test/standard_tests/**'
             vector-db-based:
               - 'airbyte_cdk/destinations/vector_db_based/**'
             sql:
@@ -76,7 +79,9 @@ jobs:
           # - source-amplitude
           - source-intercom
           - source-pokeapi
-          # CDK Tests cannot build the Connector object (constructor args not optional).
+          # source-zendesk-support was left out as a Python connector whose source class the tests
+          # could not build. It is manifest-only now. To put it back, first give this workflow
+          # read access to its test secrets.
           # - source-zendesk-support
 
     name: "Check: ${{ matrix.connector }}"
