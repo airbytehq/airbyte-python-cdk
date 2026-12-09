@@ -110,8 +110,10 @@ jobs:
           persist-credentials: false
 
       - name: Check that the release tag is on main
-        # Defined here and run before any code from the checkout, so the code being released
-        # can't change or skip it.
+        # Catches a tag pushed, or a release published, at the wrong commit. It is a guard against
+        # mistakes, not a security boundary: a tag push runs the workflow file of the tagged
+        # commit, so a commit that edits this file can drop the check. That case is left to the
+        # approval on the publish environments.
         if: github.event_name == 'push'
         run: |
           if ! git merge-base --is-ancestor HEAD origin/main; then
