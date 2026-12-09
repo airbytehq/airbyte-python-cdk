@@ -76,11 +76,11 @@ _PER_PARTITION_STATE = {
 
 
 def _migration(datetime_format: str = "%Y-%m-%d") -> PerPartitionToGlobalStateMigration:
+    converter = CustomFormatConcurrentStreamStateConverter(datetime_format)
     return PerPartitionToGlobalStateMigration(
         cursor_field="updated_at",
-        parse_cursor_value=CustomFormatConcurrentStreamStateConverter(
-            datetime_format
-        ).parse_timestamp,
+        parse_cursor_value=converter.parse_timestamp,
+        format_cursor_value=converter.output_format,
     )
 
 
@@ -133,7 +133,8 @@ def test_migrate_picks_the_chronologically_oldest_value(partition_cursor_value: 
         "state": {"updated_at": "1000"},
     }
 
-    assert _migration("%s").migrate(state)["state"] == {"updated_at": partition_cursor_value}
+    # The oldest value is written back in the stream's datetime_format.
+    assert _migration("%s").migrate(state)["state"] == {"updated_at": "999"}
 
 
 def test_migrate_compares_every_partition_not_only_the_first() -> None:
@@ -159,6 +160,22 @@ def test_migrate_compares_every_partition_not_only_the_first() -> None:
             id="no_global_state",
         ),
         pytest.param(
+            {**_PER_PARTITION_STATE, "state": {}},
+            "it has no global `state` yet",
+            id="empty_global_state",
+        ),
+        pytest.param(
+            # LegacyToPerPartitionStateMigration output: the move happens on the following sync.
+            {"states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-01"}}]},
+            "it has no global `state` yet",
+            id="legacy_to_per_partition_output",
+        ),
+        pytest.param(
+            {**_PER_PARTITION_STATE, "states": 5},
+            "its per-partition `states` is not a list",
+            id="states_not_a_list",
+        ),
+        pytest.param(
             {**_PER_PARTITION_STATE, "state": {"created_at": "2024-08-20"}},
             "its global `state` has no `updated_at` value",
             id="global_state_keyed_by_another_field",
@@ -173,7 +190,7 @@ def test_migrate_compares_every_partition_not_only_the_first() -> None:
                 **_PER_PARTITION_STATE,
                 "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "not a date"}}],
             },
-            "a `updated_at` value cannot be parsed",
+            "a saved `updated_at` value cannot be parsed",
             id="unparseable_value",
         ),
     ],
@@ -260,6 +277,13 @@ def test_state_without_the_use_global_cursor_flag_is_migrated() -> None:
         ),
         pytest.param({**_PER_PARTITION_STATE, "states": {"a": 1}}, id="states_not_a_list"),
         pytest.param({**_PER_PARTITION_STATE, "states": ["a"]}, id="partition_entry_not_a_mapping"),
+        pytest.param(
+            {
+                **_PER_PARTITION_STATE,
+                "states": [{"partition": {"id": "a"}, "cursor": "updated_at"}],
+            },
+            id="partition_cursor_not_a_mapping",
+        ),
         pytest.param(
             {**_PER_PARTITION_STATE, "state": "updated_at"}, id="global_state_not_a_mapping"
         ),
@@ -350,7 +374,8 @@ def test_factory_resolves_an_interpolated_cursor_field_and_every_cursor_datetime
 
     migration = _factory_migration(_GROUPED_RETRIEVER, incremental_sync)
 
-    assert migration.migrate(state)["state"] == {"modified_at": "2024-08-01T00:00:00Z"}
+    # The value saved in a cursor_datetime_formats format is written back in the datetime_format.
+    assert migration.migrate(state)["state"] == {"modified_at": "2024-08-01"}
 
 
 def test_factory_uses_the_stream_datetime_format() -> None:
@@ -391,7 +416,7 @@ def test_an_epoch_saved_as_a_number_is_parsed_like_the_runtime_cursor() -> None:
         "state": {"updated_at": "1000"},
     }
 
-    assert _migration("%s").migrate(state)["state"] == {"updated_at": 999.5}
+    assert _migration("%s").migrate(state)["state"] == {"updated_at": "999"}
 
 
 def test_null_per_partition_entries_migrate_from_the_global_state() -> None:
@@ -740,6 +765,37 @@ def test_incremental_dependency_without_parent_state_reads_parents_from_the_migr
         stream_state,
         since="2024-07-31",
         customize_stream=_with_incremental_dependency,
+        parents_query={"psince": "2024-08-01"},
+    )
+
+    assert sorted(record["id"] for record in records) == ["a-1", "b-1", "c-1"]
+    assert final_state["use_global_cursor"] is True
+
+
+def _with_child_cursor_datetime_formats(stream: dict[str, Any]) -> None:
+    _with_incremental_dependency(stream)
+    stream["incremental_sync"]["cursor_datetime_formats"] = ["%Y-%m-%dT%H:%M:%SZ"]
+
+
+@freezegun.freeze_time("2024-09-10T00:00:00")
+def test_a_parent_seeded_from_the_migrated_cursor_reads_it_in_its_own_format() -> None:
+    # The oldest value is saved in a format only the child accepts. Written back in the child's datetime_format,
+    # it seeds a parent that knows only "%Y-%m-%d".
+    stream_state = {
+        "use_global_cursor": False,
+        "states": [
+            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-01T00:00:00Z"}},
+            {"partition": {"id": "b"}, "cursor": {"updated_at": "2024-08-18"}},
+        ],
+        "state": {"updated_at": "2024-08-20"},
+        "lookback_window": 86400,
+    }
+
+    records, final_state = _read_children(
+        [{"type": "PerPartitionToGlobalStateMigration"}],
+        stream_state,
+        since="2024-07-31",
+        customize_stream=_with_child_cursor_datetime_formats,
         parents_query={"psince": "2024-08-01"},
     )
 

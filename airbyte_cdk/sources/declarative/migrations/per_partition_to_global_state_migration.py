@@ -37,6 +37,13 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     field name is seeded from the migrated global cursor and re-read from that point; any other parent is re-read
     from its own start.
 
+    The new global cursor is written in the stream's `datetime_format`, so a parent stream seeded from it reads it
+    with its own formats.
+
+    When the stream also lists LegacyToPerPartitionStateMigration, legacy state has no global `state` yet, so this
+    migration runs on the sync after the legacy one. On a StateDelegatingStream, `api_retention_period` is checked
+    against the state as saved, before this migration runs.
+
     State is left unchanged when it has no global `state`, or when a partition has no cursor value or a value that
     cannot be parsed, because the migration could not tell how far each partition was read.
 
@@ -60,11 +67,13 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     def __init__(
         self,
         cursor_field: str,
-        parse_cursor_value: Callable[[str], datetime],
+        parse_cursor_value: Callable[[Any], datetime],
+        format_cursor_value: Callable[[datetime], Any],
         stream_name: str = "",
     ) -> None:
         self._cursor_field = cursor_field
         self._parse_cursor_value = parse_cursor_value
+        self._format_cursor_value = format_cursor_value
         self._stream_name = stream_name
 
     def should_migrate(self, stream_state: Mapping[str, Any]) -> bool:
@@ -85,7 +94,11 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     def migrate(self, stream_state: Mapping[str, Any]) -> Mapping[str, Any]:
         migrated: dict[str, Any] = {
             _USE_GLOBAL_CURSOR_KEY: True,
-            _GLOBAL_STATE_KEY: {self._cursor_field: self._oldest_cursor_value(stream_state)[0]},
+            _GLOBAL_STATE_KEY: {
+                self._cursor_field: self._format_cursor_value(
+                    self._parse_cursor_value(self._oldest_cursor_value(stream_state)[0])
+                )
+            },
         }
         for key in _CARRIED_OVER_KEYS:
             if key in stream_state:
@@ -94,7 +107,7 @@ class PerPartitionToGlobalStateMigration(StateMigration):
 
     def _oldest_cursor_value(self, stream_state: Mapping[str, Any]) -> Tuple[Optional[Any], str]:
         """
-        Returns the saved cursor value (as written) that parses to the oldest datetime across the global state and
+        Returns the saved cursor value (as saved) that parses to the oldest datetime across the global state and
         every partition, or None and the reason the values cannot be compared safely.
         """
         global_state = stream_state.get(_GLOBAL_STATE_KEY)
@@ -103,7 +116,10 @@ class PerPartitionToGlobalStateMigration(StateMigration):
         if not isinstance(global_state, Mapping) or self._cursor_field not in global_state:
             return None, f"its global `state` has no `{self._cursor_field}` value"
         values = [global_state[self._cursor_field]]
-        for entry in stream_state.get(_PER_PARTITION_STATE_KEY) or []:
+        partitions = stream_state.get(_PER_PARTITION_STATE_KEY) or []
+        if not isinstance(partitions, list):
+            return None, "its per-partition `states` is not a list"
+        for entry in partitions:
             partition_cursor = (entry.get("cursor") if isinstance(entry, Mapping) else None) or {}
             if (
                 not isinstance(partition_cursor, Mapping)
@@ -117,5 +133,5 @@ class PerPartitionToGlobalStateMigration(StateMigration):
         except (ValueError, TypeError, OverflowError, OSError):
             return (
                 None,
-                f"a `{self._cursor_field}` value cannot be parsed with the stream's datetime formats",
+                f"a saved `{self._cursor_field}` value cannot be parsed with the stream's datetime formats",
             )

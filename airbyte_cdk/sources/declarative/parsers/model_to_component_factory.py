@@ -1286,8 +1286,8 @@ class ModelToComponentFactory:
         incremental_sync = declarative_stream.incremental_sync
         if not isinstance(incremental_sync, DatetimeBasedCursorModel):
             raise ValueError(
-                "PerPartitionToGlobalStateMigration can only be applied with a DatetimeBasedCursor incremental_sync. "
-                f"Got {type(incremental_sync).__name__}."
+                f"Stream `{declarative_stream.name}`: PerPartitionToGlobalStateMigration can only be applied with a "
+                f"DatetimeBasedCursor incremental_sync. Got {type(incremental_sync).__name__}."
             )
         retriever = declarative_stream.retriever
         partition_router = (
@@ -1299,7 +1299,8 @@ class ModelToComponentFactory:
         )
         if not partition_router:
             raise ValueError(
-                "PerPartitionToGlobalStateMigration can only be applied on a retriever with a partition_router."
+                f"Stream `{declarative_stream.name}`: PerPartitionToGlobalStateMigration can only be applied on a "
+                f"retriever with a partition_router. Got {type(retriever).__name__} without one."
             )
         # Saved global state outlives the migration, so only migrate where the manifest itself asks for a global
         # cursor. Elsewhere the stream would stay global even after the migration is removed.
@@ -1309,8 +1310,9 @@ class ModelToComponentFactory:
         )
         if not (is_grouping_router or incremental_sync.global_substream_cursor):
             raise ValueError(
-                "PerPartitionToGlobalStateMigration can only be applied on a stream whose manifest uses a global "
-                "cursor: a GroupingPartitionRouter, or `global_substream_cursor: true` on the incremental_sync."
+                f"Stream `{declarative_stream.name}`: PerPartitionToGlobalStateMigration can only be applied on a "
+                "stream whose manifest uses a global cursor: a GroupingPartitionRouter, or "
+                "`global_substream_cursor: true` on the incremental_sync."
             )
 
         # Resolve the cursor field like the runtime cursor does, so state keyed by a catalog-defined field is found.
@@ -1333,6 +1335,7 @@ class ModelToComponentFactory:
         return PerPartitionToGlobalStateMigration(
             cursor_field=cursor_field,
             parse_cursor_value=state_converter.parse_timestamp,
+            format_cursor_value=state_converter.output_format,
             stream_name=declarative_stream.name or "",
         )
 
