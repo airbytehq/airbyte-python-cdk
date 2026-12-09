@@ -83,7 +83,7 @@ python-calamine = { version = ">=0.2.3,<0.9.0", optional = true }  # TODO: Remov
 openpyxl = { version = "^3.1.0", optional = true }
 python-snappy = { version = "0.7.3", optional = true }  # TODO: remove if unused
 tiktoken = { version = ">=0.8.0,<0.15.0", optional = true }
-nltk = { version = "3.9.4", optional = true }
+nltk = { version = "3.10.4", optional = true }
 unstructured = { version = "0.10.27", extras = ["docx", "pptx"], optional = true }
 "unstructured.pytesseract" = { version = ">=0.3.12", optional = true }
 pyjwt = "^2.8.0"
@@ -131,7 +131,7 @@ deptry = "^0.23.0"
 dagger-io = "0.19.0"
 
 [tool.poetry.extras]
-file-based = ["avro", "fastavro", "pyarrow", "unstructured", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow"]
+file-based = ["avro", "fastavro", "pyarrow", "unstructured", "nltk", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow"]
 vector-db-based = ["langchain_community", "langchain_core", "langchain_text_splitters", "openai", "cohere", "tiktoken", "pillow"]
 sql = ["sqlalchemy"]
 dev = ["pytest"]
