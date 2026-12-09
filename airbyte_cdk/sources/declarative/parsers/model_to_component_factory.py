@@ -1331,7 +1331,9 @@ class ModelToComponentFactory:
             input_datetime_formats=list(incremental_sync.cursor_datetime_formats or []),
         )
         return PerPartitionToGlobalStateMigration(
-            cursor_field=cursor_field, parse_cursor_value=state_converter.parse_timestamp
+            cursor_field=cursor_field,
+            parse_cursor_value=state_converter.parse_timestamp,
+            stream_name=declarative_stream.name or "",
         )
 
     def create_session_token_authenticator(

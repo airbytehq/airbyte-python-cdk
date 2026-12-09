@@ -159,7 +159,7 @@ def test_state_the_migration_declines_is_logged(caplog: pytest.LogCaptureFixture
     with caplog.at_level("INFO", logger="airbyte"):
         assert not _migration().should_migrate(state)
 
-    assert "was not moved to the global cursor" in caplog.text
+    assert "was not moved to the global cursor because it has no global `state` yet" in caplog.text
 
 
 def test_migrated_state_is_not_migrated_again() -> None:
@@ -225,6 +225,11 @@ def test_state_without_the_use_global_cursor_flag_is_migrated() -> None:
                 "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": 20240801}}],
             },
             id="int_partition_cursor_with_a_text_format",
+        ),
+        pytest.param({**_PER_PARTITION_STATE, "state": None}, id="null_global_state"),
+        pytest.param(
+            {**_PER_PARTITION_STATE, "states": [{"partition": {"id": "a"}, "cursor": None}]},
+            id="null_partition_cursor",
         ),
         pytest.param({"updated_at": "2024-08-20"}, id="plain_cursor_state"),
         pytest.param({"a": {"updated_at": "2024-08-01"}}, id="legacy_per_partition_state"),
@@ -328,18 +333,32 @@ def test_factory_uses_the_stream_datetime_format() -> None:
     assert migration.migrate(state)["state"] == {"updated_at": "999"}
 
 
-def test_an_out_of_range_epoch_cursor_leaves_state_unchanged() -> None:
+@pytest.mark.parametrize(
+    "partition_cursor_value",
+    [
+        pytest.param("9" * 20, id="out_of_range"),
+        pytest.param(None, id="null"),
+        pytest.param("999.5", id="float"),
+    ],
+)
+def test_an_unusable_epoch_cursor_leaves_state_unchanged(partition_cursor_value: Any) -> None:
     state = {
         "use_global_cursor": False,
-        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "9" * 20}}],
+        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": partition_cursor_value}}],
         "state": {"updated_at": "1000"},
     }
 
     assert not _migration("%s").should_migrate(state)
 
 
-def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:
-    catalog = ConfiguredAirbyteCatalog(
+def test_null_per_partition_entries_migrate_from_the_global_state() -> None:
+    state = {**_PER_PARTITION_STATE, "states": None}
+
+    assert _migration().migrate(state)["state"] == {"updated_at": "2024-08-20"}
+
+
+def _catalog_choosing_created_at() -> ConfiguredAirbyteCatalog:
+    return ConfiguredAirbyteCatalog(
         streams=[
             ConfiguredAirbyteStream(
                 stream=AirbyteStream(
@@ -351,6 +370,9 @@ def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:
             )
         ]
     )
+
+
+def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:
     state = {
         "use_global_cursor": False,
         "states": [{"partition": {"id": "a"}, "cursor": {"created_at": "2024-08-01"}}],
@@ -360,10 +382,20 @@ def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:
     migration = _factory_migration(
         _GROUPED_RETRIEVER,
         _datetime_cursor(allow_catalog_defined_cursor_field=True),
-        ModelToComponentFactory(configured_catalog=catalog),
+        ModelToComponentFactory(configured_catalog=_catalog_choosing_created_at()),
     )
 
     assert migration.migrate(state)["state"] == {"created_at": "2024-08-01"}
+
+
+def test_factory_ignores_the_catalog_cursor_field_unless_the_stream_allows_it() -> None:
+    migration = _factory_migration(
+        _GROUPED_RETRIEVER,
+        _datetime_cursor(),
+        ModelToComponentFactory(configured_catalog=_catalog_choosing_created_at()),
+    )
+
+    assert migration.migrate(_PER_PARTITION_STATE)["state"] == {"updated_at": "2024-08-01"}
 
 
 def _without_partition_router(stream: dict[str, Any]) -> None:

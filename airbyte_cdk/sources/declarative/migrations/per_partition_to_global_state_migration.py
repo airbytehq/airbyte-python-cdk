@@ -31,9 +31,10 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     parent that no longer exists keeps its last, possibly very old, cursor; one such entry pulls that re-read back for
     every partition. Re-read records arrive as duplicates unless the destination deduplicates by primary key.
 
-    With `incremental_dependency`, `parent_state` is kept, so partitions whose parent has not changed are not read in
-    the migrated sync. When their parent changes later they start from the global cursor, as on any global cursor,
-    instead of from their own saved cursor.
+    With `incremental_dependency`, a saved `parent_state` is kept, so partitions whose parent has not changed are not
+    read in the migrated sync. When their parent changes later they start from the global cursor, as on any global
+    cursor, instead of from their own saved cursor. Without a saved `parent_state`, the parent is seeded from the
+    migrated global cursor and re-read from that point.
 
     State is left unchanged when it has no global `state`, or when a partition has no cursor value or a value that
     cannot be parsed, because the migration could not tell how far each partition was read.
@@ -55,9 +56,15 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     }
     """
 
-    def __init__(self, cursor_field: str, parse_cursor_value: Callable[[str], datetime]) -> None:
+    def __init__(
+        self,
+        cursor_field: str,
+        parse_cursor_value: Callable[[str], datetime],
+        stream_name: str = "",
+    ) -> None:
         self._cursor_field = cursor_field
         self._parse_cursor_value = parse_cursor_value
+        self._stream_name = stream_name
 
     def should_migrate(self, stream_state: Mapping[str, Any]) -> bool:
         if (
@@ -66,9 +73,14 @@ class PerPartitionToGlobalStateMigration(StateMigration):
         ):
             return False
         if self._oldest_cursor_value(stream_state) is None:
+            reason = (
+                "it has no global `state` yet"
+                if self._cursor_field not in (stream_state.get(_GLOBAL_STATE_KEY) or {})
+                else "a cursor value is missing or cannot be parsed"
+            )
             logger.info(
-                "Per-partition state was not moved to the global cursor because its cursor values cannot be "
-                "compared safely (no global `state` yet, or a partition cursor is missing or cannot be parsed)."
+                f"Per-partition state of stream `{self._stream_name}` was not moved to the global cursor because "
+                f"{reason}."
             )
             return False
         return True
