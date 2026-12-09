@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Iterable, List, Mapping
 
 import orjson
+import requests
 
 from airbyte_cdk.connector import Connector
 from airbyte_cdk.exception_handler import init_uncaught_exception_handler
@@ -18,10 +19,17 @@ from airbyte_cdk.models import (
     AirbyteMessageSerializer,
     ConfiguredAirbyteCatalog,
     ConfiguredAirbyteCatalogSerializer,
+    FailureType,
     Type,
 )
 from airbyte_cdk.sources.utils.schema_helpers import check_config_against_spec_or_exit
+from airbyte_cdk.utils import is_cloud_environment
 from airbyte_cdk.utils.airbyte_secrets_utils import get_secrets, update_secrets
+from airbyte_cdk.utils.outbound_request_filter import (
+    cloud_outbound_request_policy,
+    init_internal_request_filter,
+    log_refused_destination,
+)
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 logger = logging.getLogger("airbyte")
@@ -39,9 +47,29 @@ class Destination(Connector, ABC):
     ) -> Iterable[AirbyteMessage]:
         """Implement to define how the connector writes data to the destination"""
 
-    def _run_check(self, config: Mapping[str, Any]) -> AirbyteMessage:
-        check_result = self.check(logger, config)
-        return AirbyteMessage(type=Type.CONNECTION_STATUS, connectionStatus=check_result)
+    def _run_check(self, config: Mapping[str, Any]) -> Iterable[AirbyteMessage]:
+        try:
+            check_result = self.check(logger, config)
+        except requests.exceptions.InvalidSchema as exc:
+            traced_exc = AirbyteTracedException.from_exception(
+                exc,
+                failure_type=FailureType.config_error,
+                message=str(exc),
+            )
+            yield traced_exc.as_sanitized_airbyte_message()
+            connection_status = traced_exc.as_connection_status_message()
+            if connection_status:
+                yield connection_status
+            return
+        except AirbyteTracedException as traced_exc:
+            yield traced_exc.as_sanitized_airbyte_message()
+            if traced_exc.failure_type != FailureType.config_error:
+                raise traced_exc
+            connection_status = traced_exc.as_connection_status_message()
+            if connection_status:
+                yield connection_status
+            return
+        yield AirbyteMessage(type=Type.CONNECTION_STATUS, connectionStatus=check_result)
 
     def _parse_input_stream(self, input_stream: io.TextIOWrapper) -> Iterable[AirbyteMessage]:
         """Reads from stdin, converting to Airbyte messages"""
@@ -117,6 +145,12 @@ class Destination(Connector, ABC):
         return parsed_args
 
     def run_cmd(self, parsed_args: argparse.Namespace) -> Iterable[AirbyteMessage]:
+        if is_cloud_environment():
+            init_internal_request_filter(
+                cloud_outbound_request_policy(),
+                deny_observer=log_refused_destination,
+            )
+
         cmd = parsed_args.command
         if cmd not in self.VALID_CMDS:
             raise Exception(f"Unrecognized command: {cmd}")
@@ -140,7 +174,7 @@ class Destination(Connector, ABC):
                 raise traced_exc
 
         if cmd == "check":
-            yield self._run_check(config=config)
+            yield from self._run_check(config=config)
         elif cmd == "write":
             # Wrap in UTF-8 to override any other input encodings
             wrapped_stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")

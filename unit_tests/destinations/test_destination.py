@@ -5,6 +5,9 @@
 import argparse
 import io
 import json
+import logging
+import socket
+import threading
 from os import PathLike
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Union
@@ -12,6 +15,9 @@ from unittest.mock import ANY
 
 import orjson
 import pytest
+import requests
+from requests import Session
+from urllib3.util import connection
 
 from airbyte_cdk.destinations import Destination
 from airbyte_cdk.destinations import destination as destination_module
@@ -28,11 +34,31 @@ from airbyte_cdk.models import (
     ConfiguredAirbyteStream,
     ConnectorSpecification,
     DestinationSyncMode,
+    FailureType,
     Status,
     SyncMode,
     Type,
 )
 from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
+from airbyte_cdk.utils.outbound_request_filter import (
+    _reset_request_filter_policy_for_testing,
+    log_refused_destination,
+)
+from airbyte_cdk.utils.traced_exception import AirbyteTracedException
+
+_ORIGINAL_SESSION_SEND = Session.send
+_ORIGINAL_CREATE_CONNECTION = connection.create_connection
+
+
+@pytest.fixture(autouse=True)
+def reset_process_filter(monkeypatch):
+    monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
+    monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
+    _reset_request_filter_policy_for_testing()
+    yield
+    monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
+    monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
+    _reset_request_filter_policy_for_testing()
 
 
 @pytest.fixture(name="destination")
@@ -353,3 +379,281 @@ class TestRun:
     def test_run_cmd_with_incorrect_args_fails(self, args, destination: Destination):
         with pytest.raises(Exception):
             list(destination.run_cmd(parsed_args=argparse.Namespace(**args)))
+
+
+class _StubHttpDestination(Destination):
+    """Stub destination whose `check` issues `requests.get` without catching filter errors."""
+
+    def spec(self, logger: logging.Logger) -> ConnectorSpecification:
+        return ConnectorSpecification(
+            connectionSpecification={
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "api_key": {"type": "string", "airbyte_secret": True},
+                },
+                "required": ["url"],
+            }
+        )
+
+    def check(self, logger: logging.Logger, config: Mapping[str, Any]) -> AirbyteConnectionStatus:
+        requests.get(config["url"], timeout=1)
+        return AirbyteConnectionStatus(status=Status.SUCCEEDED)
+
+    def write(
+        self,
+        config: Mapping[str, Any],
+        configured_catalog: ConfiguredAirbyteCatalog,
+        input_messages: Iterable[AirbyteMessage],
+    ) -> Iterable[AirbyteMessage]:
+        yield from ()
+
+
+def _start_local_tcp_listener() -> tuple[
+    socket.socket, int, list[tuple[str, int]], threading.Event
+]:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(5)
+    server.settimeout(0.05)
+    port = server.getsockname()[1]
+    accepted: list[tuple[str, int]] = []
+    stop_event = threading.Event()
+
+    def _accept_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                conn, addr = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            accepted.append(addr)
+            conn.close()
+
+    thread = threading.Thread(target=_accept_loop, daemon=True)
+    thread.start()
+    return server, port, accepted, stop_event
+
+
+def _dummy_catalog_file(tmp_path: Path) -> Path:
+    catalog = ConfiguredAirbyteCatalog(
+        streams=[
+            ConfiguredAirbyteStream(
+                stream=AirbyteStream(
+                    name="mystream",
+                    json_schema={"type": "object"},
+                    supported_sync_modes=[SyncMode.full_refresh],
+                ),
+                sync_mode=SyncMode.full_refresh,
+                destination_sync_mode=DestinationSyncMode.overwrite,
+            )
+        ]
+    )
+    catalog_path = tmp_path / "catalog.json"
+    write_file(catalog_path, ConfiguredAirbyteCatalogSerializer.dump(catalog))
+    return catalog_path
+
+
+class TestOutboundRequestFilter:
+    @pytest.mark.parametrize("command", ["spec", "check", "write"])
+    def test_cloud_installs_filter_for_every_command(
+        self,
+        command: str,
+        mocker,
+        destination: Destination,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        spy = mocker.spy(destination_module, "init_internal_request_filter")
+        mocker.patch.object(
+            destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
+        )
+        mocker.patch.object(
+            destination,
+            "check",
+            return_value=AirbyteConnectionStatus(status=Status.SUCCEEDED),
+        )
+        mocker.patch.object(destination, "write", return_value=iter([]))
+
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {})
+        if command == "spec":
+            parsed_args = argparse.Namespace(command="spec")
+        elif command == "check":
+            parsed_args = argparse.Namespace(command="check", config=str(config_path))
+        else:
+            catalog_path = _dummy_catalog_file(tmp_path)
+            monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b""), encoding="utf-8"))
+            parsed_args = argparse.Namespace(
+                command="write", config=str(config_path), catalog=str(catalog_path)
+            )
+
+        list(destination.run_cmd(parsed_args))
+
+        spy.assert_called_once()
+        assert spy.call_args.kwargs["deny_observer"] is log_refused_destination
+
+    @pytest.mark.parametrize("command", ["spec", "check", "write"])
+    def test_non_cloud_does_not_install_filter(
+        self,
+        command: str,
+        mocker,
+        destination: Destination,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("DEPLOYMENT_MODE", raising=False)
+        spy = mocker.spy(destination_module, "init_internal_request_filter")
+        mocker.patch.object(
+            destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
+        )
+        mocker.patch.object(
+            destination,
+            "check",
+            return_value=AirbyteConnectionStatus(status=Status.SUCCEEDED),
+        )
+        mocker.patch.object(destination, "write", return_value=iter([]))
+
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {})
+        if command == "spec":
+            parsed_args = argparse.Namespace(command="spec")
+        elif command == "check":
+            parsed_args = argparse.Namespace(command="check", config=str(config_path))
+        else:
+            catalog_path = _dummy_catalog_file(tmp_path)
+            monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b""), encoding="utf-8"))
+            parsed_args = argparse.Namespace(
+                command="write", config=str(config_path), catalog=str(catalog_path)
+            )
+
+        list(destination.run_cmd(parsed_args))
+
+        spy.assert_not_called()
+
+    def test_cloud_check_refuses_loopback_metadata_and_http_before_connecting(
+        self,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        dest = _StubHttpDestination()
+        server, port, accepted, stop_event = _start_local_tcp_listener()
+        try:
+            # 1) https://127.0.0.1:<port>/ against a real local listener
+            config_path = tmp_path / "loopback.json"
+            write_file(config_path, {"url": f"https://127.0.0.1:{port}/"})
+            messages = list(
+                dest.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
+            )
+            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+            assert messages[0].trace is not None
+            assert messages[0].trace.error is not None
+            assert messages[0].trace.error.failure_type == FailureType.config_error
+            assert messages[1].connectionStatus is not None
+            assert messages[1].connectionStatus.status == Status.FAILED
+            assert accepted == []
+
+            # 2) Hostname resolving to 169.254.169.254
+            mocker.patch(
+                "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+                return_value=[
+                    (
+                        socket.AF_INET,
+                        socket.SOCK_STREAM,
+                        socket.IPPROTO_TCP,
+                        "",
+                        ("169.254.169.254", 443),
+                    )
+                ],
+            )
+            metadata_config_path = tmp_path / "metadata.json"
+            write_file(metadata_config_path, {"url": "https://metadata.example/"})
+            messages = list(
+                dest.run_cmd(argparse.Namespace(command="check", config=str(metadata_config_path)))
+            )
+            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+            assert messages[0].trace is not None
+            assert messages[0].trace.error is not None
+            assert messages[0].trace.error.failure_type == FailureType.config_error
+            assert messages[1].connectionStatus is not None
+            assert messages[1].connectionStatus.status == Status.FAILED
+            assert accepted == []
+
+            # 3) Plain http:// URL
+            http_config_path = tmp_path / "http.json"
+            write_file(http_config_path, {"url": f"http://127.0.0.1:{port}/"})
+            messages = list(
+                dest.run_cmd(argparse.Namespace(command="check", config=str(http_config_path)))
+            )
+            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+            assert messages[0].trace is not None
+            assert messages[0].trace.error is not None
+            assert messages[0].trace.error.failure_type == FailureType.config_error
+            assert messages[1].connectionStatus is not None
+            assert messages[1].connectionStatus.status == Status.FAILED
+            assert accepted == []
+        finally:
+            stop_event.set()
+            server.close()
+
+    def test_run_check_reraises_non_config_traced_exception(
+        self,
+        mocker,
+        destination: Destination,
+        tmp_path: Path,
+    ) -> None:
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {})
+        mocker.patch.object(
+            destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
+        )
+        mocker.patch.object(
+            destination,
+            "check",
+            side_effect=AirbyteTracedException(
+                internal_message="boom",
+                message="unexpected error",
+                failure_type=FailureType.system_error,
+            ),
+        )
+
+        gen = destination.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
+        trace_msg = next(iter(gen))
+        assert trace_msg.type == Type.TRACE
+        with pytest.raises(AirbyteTracedException):
+            next(iter(gen))
+
+    def test_refusal_logs_single_warning_without_config_secrets(
+        self,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        dest = _StubHttpDestination()
+        secret = "super-secret-api-key-98765"
+        config_path = tmp_path / "secret_config.json"
+        write_file(config_path, {"url": "https://127.0.0.1/", "api_key": secret})
+
+        try:
+            with caplog.at_level(logging.WARNING, logger="airbyte"):
+                messages = list(
+                    dest.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
+                )
+        finally:
+            update_secrets([])
+
+        assert messages[-1].connectionStatus is not None
+        assert messages[-1].connectionStatus.status == Status.FAILED
+
+        warning_records = [record for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warning_records) == 1
+        warning_text = warning_records[0].getMessage()
+        assert "Outbound request refused:" in warning_text
+        assert "127.0.0.1" in warning_text
+        assert secret not in warning_text

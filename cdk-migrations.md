@@ -2,6 +2,14 @@
 
 ## Upgrading to the next minor release (unreleased)
 
+### Destinations apply the outbound request policy on Cloud
+
+On Cloud (`DEPLOYMENT_MODE=CLOUD`), `Destination.run_cmd` now installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, matching `AirbyteEntrypoint` for sources:
+
+- Destinations refuse `requests` traffic to non-public IP addresses, plain `http://` URLs, and configured proxies, logging a `WARNING` on each refused address or hostname.
+- A refused address or protocol during `check` now emits a `TRACE` with `FailureType.config_error` and a `FAILED` `CONNECTION_STATUS` instead of crashing the process.
+- HTTP clients other than `requests` are not covered by this filter.
+
 ### The in-process Standard Tests build sources whose constructor requires `catalog`, `config` and `state`
 
 Previously the in-process Standard Tests (`SourceTestSuiteBase`, which `airbyte-cdk connector test` and the suite from `create_connector_test_suite()` use) called the connector class with no arguments. Python sources built on `YamlDeclarativeSource`, `FileBasedSource` or `ConcurrentSourceAdapter` require `catalog`, `config` and `state`, so every test failed with a `TypeError` before reaching the connector. `create_connector()` now passes the arguments the class or factory requires: `config` receives the scenario's config (an empty dict when the scenario has none, for example for `spec`), and `catalog` and `state` receive `None`, as the connector's `run.py` passes them when it launches without a catalog or state. A class or factory with an optional `config` also receives the scenario's config, when the scenario has one, since `run.py` passes `--config`. When the class or factory accepts `catalog`, `config` or `state`, required or optional, its `read` is done by a source built with the catalog, state and config file of the `read` command, as `run.py` builds it: a file-based source takes its stream schemas from the catalog it is built with, and a declarative Python source whose constructor takes an optional `config` evaluates that config in its components when it is built. A class that requires any other argument (a `FileBasedSource` used directly also needs `stream_reader` and `spec_class`) fails with a `TypeError` that names the argument.

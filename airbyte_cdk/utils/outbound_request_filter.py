@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import socket
 import threading
@@ -23,6 +24,7 @@ from requests.utils import resolve_proxies, select_proxy
 from urllib3.util import connection
 
 from airbyte_cdk.models import FailureType
+from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 VALID_URL_SCHEMES = frozenset({"https"})
@@ -70,6 +72,20 @@ class BlockedDestination:
 
 
 DenyObserver = Callable[[BlockedDestination], None]
+
+
+def log_refused_destination(blocked: BlockedDestination) -> None:
+    """Log a single WARNING line via the `airbyte` logger when a request is refused."""
+    parts = [
+        f"Outbound request refused: {blocked.kind} {blocked.destination_class}",
+        f"scheme {blocked.scheme}",
+        f"port {blocked.port if blocked.port is not None else 'unknown'}",
+    ]
+    if blocked.blocked_address is not None:
+        parts.append(f"address {blocked.blocked_address}")
+    if blocked.matched_rule is not None:
+        parts.append(f"rule {blocked.matched_rule}")
+    logging.getLogger("airbyte").warning(filter_secrets(", ".join(parts)))
 
 
 @dataclass(frozen=True)
