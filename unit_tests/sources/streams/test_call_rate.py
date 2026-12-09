@@ -642,10 +642,9 @@ class TestHttpRequestRegexMatcher:
 
 
 def test_api_budget_timeout_applies_across_acquisition_attempts(mocker):
-    clock = mocker.patch(
-        "airbyte_cdk.sources.streams.call_rate.time.monotonic", side_effect=[0, 0, 2, 2]
-    )
-    sleep = mocker.patch("airbyte_cdk.sources.streams.call_rate.time.sleep")
+    # Patch call_rate's own `time`, not the global `time.monotonic` that other threads also call.
+    fake_time = mocker.patch("airbyte_cdk.sources.streams.call_rate.time")
+    fake_time.monotonic.side_effect = [0, 0, 2, 2]
     policy = mocker.Mock()
     request = Request("GET", "https://airbyte.io").prepare()
     policy.try_acquire.side_effect = CallRateLimitHit(
@@ -659,15 +658,17 @@ def test_api_budget_timeout_applies_across_acquisition_attempts(mocker):
     with pytest.raises(CallRateLimitHit):
         APIBudget(policies=[policy]).acquire_call(request, timeout=3)
 
-    sleep.assert_called_once_with(2)
+    fake_time.sleep.assert_called_once_with(2)
     assert policy.try_acquire.call_count == 2
-    assert clock.call_count == 4
+    assert fake_time.monotonic.call_count == 4
 
 
 def test_limiter_recomputes_socket_timeout_after_acquiring_call(mocker):
     from airbyte_cdk.sources.streams.call_rate import LimiterSession
 
-    mocker.patch("airbyte_cdk.sources.streams.call_rate.time.monotonic", side_effect=[0, 8])
+    # Patch call_rate's own `time`, not the global `time.monotonic` that other threads also call.
+    fake_time = mocker.patch("airbyte_cdk.sources.streams.call_rate.time")
+    fake_time.monotonic.side_effect = [0, 8]
     budget = mocker.Mock()
     send = mocker.patch.object(requests.Session, "send")
     request = Request("GET", "https://airbyte.io").prepare()
