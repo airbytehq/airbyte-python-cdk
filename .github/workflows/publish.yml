@@ -11,13 +11,16 @@
 # (`DockerHub`), and the `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for
 # approval from a dev-apis member. The build job is read-only and runs a PR's code for
 # prereleases; keep secrets out of it.
-# Caches: no job here restores a GitHub Actions cache. What this workflow builds is published, so
-# it must not reuse files that another run saved. Keep it that way when adding or updating actions.
+# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`). What this
+# workflow builds is published, so it must not reuse files that another run saved, and a
+# prerelease build of a PR must not save files for other runs.
 # Renaming this file also needs the Trusted Publisher settings on PyPI updated.
 
 name: CDK Publish
 permissions:
   contents: read
+
+cache-mode: none
 
 on:
   push:
