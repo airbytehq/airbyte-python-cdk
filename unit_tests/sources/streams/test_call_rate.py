@@ -642,7 +642,8 @@ class TestHttpRequestRegexMatcher:
 
 
 def test_api_budget_timeout_applies_across_acquisition_attempts(mocker):
-    # Patch call_rate's own `time`, not the global `time.monotonic` that other threads also call.
+    # Patch call_rate's own `time`. The global `time.monotonic` is also read by other CDK code:
+    # `PrintBuffer.write` reads it on each log line, which takes values from the fake.
     fake_time = mocker.patch("airbyte_cdk.sources.streams.call_rate.time")
     fake_time.monotonic.side_effect = [0, 0, 2, 2]
     policy = mocker.Mock()
