@@ -3,9 +3,10 @@
 # What it does: builds the Python package, then publishes it to PyPI and publishes the
 # source-declarative-manifest and manifest-server images to Docker Hub. airbyte-platform-internal
 # picks up new releases for the Connector Builder on its own.
-# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases), and when
-# started from `main` by the `/prerelease` PR comment or by hand (a prerelease; the `pr` input
-# builds that PR's latest commit). The inputs choose which publish jobs run.
+# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases; the tag
+# must point at a commit on `main`), and when started from `main` by the `/prerelease` PR comment
+# or by hand (a prerelease; the `pr` input builds that PR's latest commit). The inputs choose
+# which publish jobs run.
 # Required checks it produces: none.
 # Access: PyPI trusted publishing (`PyPi` environment), Docker Hub sign-in through OIDC
 # (`DockerHub`), and the `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for
@@ -104,6 +105,16 @@ jobs:
           ref: ${{ steps.pr.outputs.head-sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check that the release tag is on main
+        # Defined here and run before any code from the checkout, so the code being released
+        # can't change or skip it.
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at $(git rev-parse HEAD), which is not on main. A release tag is built only from main. To prerelease a PR, comment /prerelease on it."
+            exit 1
+          fi
 
       - name: Detect Prerelease Version using Dunamai
         uses: mtkennerly/dunamai-action@v1.3.0
