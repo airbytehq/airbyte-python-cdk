@@ -95,7 +95,9 @@ The `docs-generate` Poe task is mapped to the `run()` function of `docs/generate
 
 ## Pinning GitHub Actions
 
-Workflows reference actions by full version tag (e.g. `actions/checkout@v4.4.0`), and [`.github/workflows/actions.lock`](../.github/workflows/actions.lock) pins each one to a commit SHA. After adding or changing a `uses:` line, run `gh actions-lock` (install with `gh extension install github/gh-actions-lock`) and commit the updated lockfile. The `Verify actions lockfile` check fails otherwise. See [workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
+Reference actions by exact release tag (e.g. `actions/checkout@v4.4.0`) or, if the needed commit has no release tag, by full commit SHA. [`.github/workflows/actions.lock`](../.github/workflows/actions.lock) pins action dependencies to commit SHAs.
+
+Install the extension with `gh extension install github/gh-actions-lock`. After adding or changing an action reference, run `gh actions-lock --no-narrow` from the repository root and commit the workflow and lockfile changes together. The **Verify actions lockfile** check runs on pull requests and pushes to `main`. See GitHub's [workflow dependency lockfiles documentation](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
 
 ## Release Management
 
