@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import logging
 import os
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -29,8 +31,7 @@ from airbyte_cdk.test.standard_tests.docker_base import (
 )
 
 if TYPE_CHECKING:
-    import logging
-    from collections.abc import Callable, Collection, Iterable, Mapping
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 
     from airbyte_cdk.models import (
         AirbyteMessage,
@@ -45,11 +46,11 @@ if TYPE_CHECKING:
 class ConnectorTestSuiteBase(DockerConnectorTestSuite):
     """Base class for Python connector test suites."""
 
-    connector: type[IConnector] | Callable[[], IConnector] | None  # type: ignore [reportRedeclaration]
+    connector: type[IConnector] | Callable[..., IConnector] | None  # type: ignore [reportRedeclaration]
     """The connector class or a factory function that returns an scenario of IConnector."""
 
     @classproperty  # type: ignore [no-redef]
-    def connector(cls) -> type[IConnector] | Callable[[], IConnector] | None:
+    def connector(cls) -> type[IConnector] | Callable[..., IConnector] | None:
         """Get the connector class for the test suite.
 
         This assumes a python connector and should be overridden by subclasses to provide the
@@ -113,22 +114,24 @@ class ConnectorTestSuiteBase(DockerConnectorTestSuite):
         state, as the connector's `run.py` passes them when it launches without a catalog or
         state. An optional `config` also receives the scenario's config, when the scenario has one.
         When the class or factory accepts any of these arguments, required or optional, its
-        `read` is done by a source built with the catalog, config and state of the `read` command,
-        as `run.py` builds it: a file-based source takes its stream schemas from the catalog it is
-        built with, and a declarative source evaluates the config in its components when it is
-        built.
+        `read` is done by a source built with the catalog, state and config file of the `read`
+        command, as `run.py` builds it: a file-based source takes its stream schemas from the
+        catalog it is built with, and a declarative source reads only the state it is built with
+        and evaluates the config in its components when it is built.
         """
         connector = cls.connector  # type: ignore
         if connector:
             if callable(connector) or isinstance(connector, type):
                 # If the connector is a class or factory function, instantiate it:
+                signature = _signature(connector)
                 init_kwargs = _source_init_kwargs(
                     connector,
+                    signature,
                     scenario=scenario,
-                    connector_root=cls.get_connector_root_dir(),
+                    get_connector_root=cls.get_connector_root_dir,
                 )
                 instance = connector(**init_kwargs)
-                read_args = _source_read_args(connector)
+                read_args = _source_read_args(signature)
                 if read_args:
                     _read_with_source_built_for_the_command(instance, connector, read_args)
                 return cast(IConnector, instance)  # type: ignore [redundant-cast]
@@ -237,11 +240,30 @@ _SOURCE_INIT_ARGS = ("catalog", "config", "state")
 """Constructor arguments the test suite can supply to a connector class or factory."""
 
 
+def _signature(factory: object) -> inspect.Signature | None:
+    """Return the signature of the connector class or factory, or `None` when it has none."""
+    try:
+        if sys.version_info >= (3, 14):
+            import annotationlib
+
+            # Only the names and kinds of the arguments are read, so an annotation that names a
+            # type imported only for type checking must not fail the call.
+            return inspect.signature(
+                factory,  # type: ignore [arg-type]
+                annotation_format=annotationlib.Format.FORWARDREF,
+            )
+        return inspect.signature(factory)  # type: ignore [arg-type]
+    except (TypeError, ValueError):
+        # Builtins and some C extensions have no signature.
+        return None
+
+
 def _source_init_kwargs(
     factory: object,
+    signature: inspect.Signature | None,
     *,
     scenario: ConnectorTestScenario | None,
-    connector_root: Path,
+    get_connector_root: Callable[[], Path],
 ) -> dict[str, object]:
     """Return the keyword arguments to build the connector class or factory with.
 
@@ -252,11 +274,11 @@ def _source_init_kwargs(
     An optional `config` (accepted by keyword) also receives the scenario's config when the
     scenario has one, as `run.py` passes the `--config` it launches with: a declarative Python
     source evaluates its config in its components when it is built.
+
+    A class or factory without a signature is called without arguments. The connector root is
+    resolved only to read a scenario's config.
     """
-    try:
-        signature = inspect.signature(factory)  # type: ignore [arg-type]
-    except (TypeError, ValueError):
-        # Builtins and some C extensions have no signature; call them without arguments.
+    if signature is None:
         return {}
 
     required = [
@@ -272,7 +294,8 @@ def _source_init_kwargs(
         or parameter.kind is inspect.Parameter.POSITIONAL_ONLY
     ]
     if unsupported:
-        factory_name = getattr(factory, "__name__", repr(factory))
+        # Not `repr(factory)`: the repr of a `functools.partial` shows the values bound to it.
+        factory_name = getattr(factory, "__name__", type(factory).__name__)
         raise TypeError(
             f"The standard tests cannot instantiate `{factory_name}`: it requires the "
             f"argument(s) {', '.join(f'`{name}`' for name in unsupported)}, and the suite can "
@@ -284,7 +307,9 @@ def _source_init_kwargs(
     kwargs: dict[str, object] = {}
     for parameter in required:
         if parameter.name == "config":
-            kwargs["config"] = _scenario_config_or_empty(scenario, connector_root=connector_root)
+            kwargs["config"] = _scenario_config_or_empty(
+                scenario, get_connector_root=get_connector_root
+            )
         else:
             kwargs[parameter.name] = None
 
@@ -295,7 +320,7 @@ def _source_init_kwargs(
         and optional_config.kind
         in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     ):
-        config = _scenario_config_or_empty(scenario, connector_root=connector_root)
+        config = _scenario_config_or_empty(scenario, get_connector_root=get_connector_root)
         if config:
             kwargs["config"] = config
     return kwargs
@@ -304,7 +329,7 @@ def _source_init_kwargs(
 def _scenario_config_or_empty(
     scenario: ConnectorTestScenario | None,
     *,
-    connector_root: Path,
+    get_connector_root: Callable[[], Path],
 ) -> dict[str, object]:
     """Return the scenario's config, or an empty dict when there is none or its file is missing.
 
@@ -313,16 +338,14 @@ def _scenario_config_or_empty(
     if scenario is None:
         return {}
     try:
-        return scenario.get_config_dict(connector_root=connector_root, empty_if_missing=True)
+        return scenario.get_config_dict(connector_root=get_connector_root(), empty_if_missing=True)
     except FileNotFoundError:
         return {}
 
 
-def _source_read_args(factory: object) -> tuple[str, ...]:
+def _source_read_args(signature: inspect.Signature | None) -> tuple[str, ...]:
     """Return the names among `catalog`, `config` and `state` that the factory accepts by keyword."""
-    try:
-        signature = inspect.signature(factory)  # type: ignore [arg-type]
-    except (TypeError, ValueError):
+    if signature is None:
         return ()
     return tuple(
         parameter.name
@@ -333,6 +356,100 @@ def _source_read_args(factory: object) -> tuple[str, ...]:
     )
 
 
+class _ReadWithSourceBuiltForTheCommand:
+    """The `read` of a source the suite built before it knew the catalog and state of a `read`.
+
+    It reads with a source built from the `read` command's arguments, as the connector's
+    `run.py` builds it.
+    """
+
+    def __init__(self, factory: Callable[..., object], read_args: tuple[str, ...]) -> None:
+        self._factory = factory
+        self.read_args = read_args
+        """The names among `catalog`, `config` and `state` that the source is built with."""
+        self.on_source_built: list[Callable[[object], None]] = []
+        """Called with each source built for a `read`, before it reads."""
+        self._configured: tuple[object, Mapping[str, Any]] | None = None
+
+    @classmethod
+    def of(cls, connector: object) -> _ReadWithSourceBuiltForTheCommand | None:
+        """Return the `read` of `connector` when `create_connector` replaced it with this one."""
+        read = getattr(connector, "read", None)
+        return read if isinstance(read, cls) else None
+
+    def build_source(
+        self,
+        *,
+        config: Mapping[str, Any],
+        catalog: ConfiguredAirbyteCatalog,
+        state: list[AirbyteStateMessage] | None,
+    ) -> object:
+        """Build the source as `run.py` builds it for a command with these arguments."""
+        command_args: dict[str, object] = {"catalog": catalog, "config": config, "state": state}
+        root_logger = logging.getLogger()
+        handlers = root_logger.handlers[:]
+        try:
+            return self._factory(**{name: command_args[name] for name in self.read_args})
+        finally:
+            # A source may set up logging when it is built (`FileBasedSource` calls
+            # `init_logger`), which removes the handler that captures the logs of the command.
+            root_logger.handlers[:] = handlers
+
+    def remembering_raw_config(self, configure: Callable[..., Any]) -> Callable[..., Any]:
+        """Wrap the source's `configure` to remember the raw config it is given.
+
+        The entrypoint gives `configure` the raw config, read from the command's config file,
+        and gives `read` what `configure` returns, which can be another config: a declarative
+        source returns its own, after its migrations and transformations.
+        """
+
+        def _configure(config: Mapping[str, Any], temp_dir: str) -> Any:
+            configured = configure(config, temp_dir)
+            self._configured = (configured, config)
+            return configured
+
+        return _configure
+
+    def _raw_config(self, config: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Return the raw config that `configure` was given when it returned `config`."""
+        if self._configured is not None and self._configured[0] is config:
+            return self._configured[1]
+        return config
+
+    def __call__(
+        self,
+        logger: logging.Logger,
+        config: Mapping[str, Any],
+        catalog: ConfiguredAirbyteCatalog,
+        state: list[AirbyteStateMessage] | None = None,
+    ) -> Iterator[AirbyteMessage]:
+        # Built from the raw config, as `run.py` builds it: a source built from a config that
+        # was already migrated and transformed would migrate and transform it again.
+        source = cast(
+            "Source",
+            self.build_source(config=self._raw_config(config), catalog=catalog, state=state),
+        )
+        for notify in self.on_source_built:
+            notify(source)
+        failure: Exception | None = None
+        try:
+            yield from source.read(logger, config, catalog, state)
+        except Exception as error:  # noqa: BLE001  # Raised again below, after the queue.
+            failure = error
+        # The entrypoint emits the messages left in the queue of the source it launched, also
+        # when its read fails; do the same for the source that read.
+        yield from _queued_messages(source)
+        if failure is not None:
+            raise failure
+
+
+def _queued_messages(source: object) -> Iterable[AirbyteMessage]:
+    """Yield the messages queued in the source's `message_repository`, when it has one."""
+    message_repository = getattr(source, "message_repository", None)
+    if message_repository:
+        yield from message_repository.consume_queue()
+
+
 def _read_with_source_built_for_the_command(
     source: object,
     factory: Callable[..., object],
@@ -341,19 +458,16 @@ def _read_with_source_built_for_the_command(
     """Make `source.read` read with a source built from the `read` command's arguments.
 
     The suite builds the source before it knows the catalog and state of a `read`, while the
-    connector's `run.py` builds it with them.
+    connector's `run.py` builds it with them. A source without a `read`, or whose attributes
+    cannot be set (`__slots__`, a frozen dataclass), is left as it is.
     """
     if not callable(getattr(source, "read", None)):
         return
-
-    def read(
-        logger: logging.Logger,
-        config: Mapping[str, Any],
-        catalog: ConfiguredAirbyteCatalog,
-        state: list[AirbyteStateMessage] | None = None,
-    ) -> Iterable[AirbyteMessage]:
-        command_args: dict[str, object] = {"catalog": catalog, "config": config, "state": state}
-        launched = cast("Source", factory(**{name: command_args[name] for name in read_args}))
-        return launched.read(logger, config, catalog, state)
-
-    setattr(source, "read", read)
+    read = _ReadWithSourceBuiltForTheCommand(factory, read_args)
+    configure = getattr(source, "configure", None)
+    try:
+        if callable(configure):
+            setattr(source, "configure", read.remembering_raw_config(configure))
+        setattr(source, "read", read)
+    except AttributeError:
+        return
