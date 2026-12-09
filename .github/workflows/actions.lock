@@ -55,7 +55,6 @@ workflows:
         - 'the-actions-org/workflow-dispatch@v4.0.0'
     '.github/workflows/publish.yml':
         - 'actions/checkout@v4.4.0'
-        - 'actions/create-github-app-token@v2.2.2'
         - 'actions/download-artifact@v4.3.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'astral-sh/setup-uv@v6.1.0'
@@ -65,7 +64,6 @@ workflows:
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'mtkennerly/dunamai-action@v1.3.0'
-        - 'peter-evans/create-pull-request@v7.0.11'
         - 'pypa/gh-action-pypi-publish@v1.12.4'
         - 'slackapi/slack-github-action@v3.0.3'
         - 'svenstaro/upload-release-action@2.11.5'
@@ -351,11 +349,6 @@ dependencies:
         repo_id: 223708643
     'peter-evans/create-pull-request@v7':
         ref: 'v7'
-        commit: 'sha1-22a9089034f40e5a961c8808d113e2c98fb63676'
-        owner_id: 18365890
-        repo_id: 197176365
-    'peter-evans/create-pull-request@v7.0.11':
-        ref: 'v7.0.11'
         commit: 'sha1-22a9089034f40e5a961c8808d113e2c98fb63676'
         owner_id: 18365890
         repo_id: 197176365
