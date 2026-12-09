@@ -4,7 +4,7 @@
 import time
 import warnings
 from dataclasses import asdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -59,6 +59,7 @@ from airbyte_cdk.test.standard_tests._read_assertions import (
 from airbyte_cdk.test.standard_tests._spec_lint import assert_spec_is_valid, get_single_spec
 from airbyte_cdk.test.standard_tests.connector_base import (
     ConnectorTestSuiteBase,
+    _ReadWithSourceBuiltForTheCommand,
 )
 from airbyte_cdk.test.standard_tests.docker_base import (
     get_discovered_streams,
@@ -70,13 +71,18 @@ if TYPE_CHECKING:
     from airbyte_cdk.test import entrypoint_wrapper
 
 
-def _builds_without_state(suite: type[ConnectorTestSuiteBase]) -> bool:
-    """Whether `suite` builds its connector with `ConnectorTestSuiteBase.create_connector`.
+def _builds_without_state(suite: type[ConnectorTestSuiteBase], connector: object) -> bool:
+    """Whether `suite` built `connector` so that it reads without the state of its `read`.
 
-    That builds the connector class with no arguments, so a declarative source gets no state.
+    `ConnectorTestSuiteBase.create_connector`, when `suite` inherits it, builds the connector
+    without state. Only a connector class or factory that accepts `state` reads with it: its
+    `read` builds the source again with the state of the `read`.
     """
     inherited = getattr(suite.create_connector, "__func__", None)
-    return inherited is getattr(ConnectorTestSuiteBase.create_connector, "__func__", None)
+    if inherited is not getattr(ConnectorTestSuiteBase.create_connector, "__func__", None):
+        return False
+    read = _ReadWithSourceBuiltForTheCommand.of(connector)
+    return read is None or "state" not in read.read_args
 
 
 class SourceTestSuiteBase(ConnectorTestSuiteBase):
@@ -96,11 +102,25 @@ class SourceTestSuiteBase(ConnectorTestSuiteBase):
         """The connector built as a read with `catalog` and `state` builds it.
 
         The cursor format check of `test_read_from_future_state` builds its streams from it. The
-        default is `create_connector(scenario)`. `DeclarativeSourceTestSuite` builds the source
-        with the state, since a declarative source builds some streams from the state it was
-        built with.
+        default is `create_connector(scenario)`, or the source its `read` builds for the command
+        when it builds one (see `ConnectorTestSuiteBase.create_connector`).
+        `DeclarativeSourceTestSuite` builds the source with the state, since a declarative source
+        builds some streams from the state it was built with.
         """
-        return self.create_connector(scenario)
+        connector = self.create_connector(scenario)
+        read = _ReadWithSourceBuiltForTheCommand.of(connector)
+        if read is None:
+            return connector
+        return cast(
+            "IConnector",
+            read.build_source(
+                config=scenario.get_config_dict(
+                    connector_root=self.get_connector_root_dir(), empty_if_missing=True
+                ),
+                catalog=catalog,
+                state=state,
+            ),
+        )
 
     def test_check(
         self,
@@ -292,6 +312,10 @@ class SourceTestSuiteBase(ConnectorTestSuiteBase):
             if scenario.is_basic_read_config and scenario.validate_state_messages
             else None
         )
+        read = _ReadWithSourceBuiltForTheCommand.of(connector)
+        if recorder is not None and read is not None:
+            # The read runs on a source built for the command: the hooks move to it.
+            read.on_source_built.append(recorder.move_to)
         read_started = time.monotonic()
         try:
             result = run_test_job(
@@ -379,8 +403,9 @@ class SourceTestSuiteBase(ConnectorTestSuiteBase):
         emit state. The test fails when:
 
         - the suite builds a `ConcurrentDeclarativeSource` with `create_connector` as inherited
-          from `ConnectorTestSuiteBase`, which builds it without the read's state: it reads only
-          the state it was built with (use `DeclarativeSourceTestSuite`, or override
+          from `ConnectorTestSuiteBase`, and its class or factory does not accept `state`: it is
+          built without the read's state, and it reads only the state it was built with (use
+          `DeclarativeSourceTestSuite`, accept `state` in the class or factory, or override
           `create_connector`);
         - a stream it reads has no state in the file;
         - `discover` or `read` outputs an `airbyte_secret` value from the config, outside the
@@ -402,14 +427,17 @@ class SourceTestSuiteBase(ConnectorTestSuiteBase):
             resolve_future_state_path(scenario, connector_root), display_path=display_path
         )
         connector = self.create_connector(scenario)
-        if isinstance(connector, ConcurrentDeclarativeSource) and _builds_without_state(type(self)):
+        if isinstance(connector, ConcurrentDeclarativeSource) and _builds_without_state(
+            type(self), connector
+        ):
             pytest.fail(
                 f"`{type(self).__name__}` builds the declarative source "
                 f"`{type(connector).__name__}` without the read's state, and a "
                 "`ConcurrentDeclarativeSource` reads only the state it was built with, so this "
                 "test cannot tell whether it honours state. Derive the suite from "
-                "`DeclarativeSourceTestSuite`, or override `create_connector` to build the source "
-                "with the scenario's state and catalog."
+                "`DeclarativeSourceTestSuite`, make the connector class or factory accept "
+                "`state`, or override `create_connector` to build the source with the "
+                "scenario's state and catalog."
             )
         discover_result = run_test_job(
             connector,
