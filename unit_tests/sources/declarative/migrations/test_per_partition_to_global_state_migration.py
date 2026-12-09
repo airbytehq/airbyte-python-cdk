@@ -4,8 +4,7 @@
 
 import copy
 import json
-from typing import Any, List, Mapping, Optional
-from unittest.mock import MagicMock
+from typing import Any, Callable, List, Mapping, Optional
 
 import freezegun
 import pytest
@@ -29,15 +28,6 @@ from airbyte_cdk.sources.declarative.concurrent_declarative_source import (
 )
 from airbyte_cdk.sources.declarative.migrations.per_partition_to_global_state_migration import (
     PerPartitionToGlobalStateMigration,
-)
-from airbyte_cdk.sources.declarative.models import (
-    DeclarativeStream as DeclarativeStreamModel,
-)
-from airbyte_cdk.sources.declarative.models import (
-    PerPartitionToGlobalStateMigration as PerPartitionToGlobalStateMigrationModel,
-)
-from airbyte_cdk.sources.declarative.parsers.model_to_component_factory import (
-    ModelToComponentFactory,
 )
 from airbyte_cdk.test.mock_http import HttpMocker, HttpRequest, HttpResponse
 
@@ -113,16 +103,40 @@ def test_state_that_is_not_per_partition_with_a_global_state_is_left_unchanged(
     assert not PerPartitionToGlobalStateMigration().should_migrate(stream_state)
 
 
-def test_factory_rejects_the_migration_on_a_stream_without_incremental_sync() -> None:
-    stream = MagicMock(spec=DeclarativeStreamModel, incremental_sync=None)
+def _without_partition_router(stream: dict[str, Any]) -> None:
+    del stream["retriever"]["partition_router"]
+    del stream["retriever"]["requester"]["request_parameters"]
 
-    with pytest.raises(ValueError, match="incremental_sync"):
-        ModelToComponentFactory().create_component(
-            PerPartitionToGlobalStateMigrationModel,
-            {"type": "PerPartitionToGlobalStateMigration"},
-            {},
-            declarative_stream=stream,
-        )
+
+def _with_incrementing_count_cursor(stream: dict[str, Any]) -> None:
+    _without_partition_router(stream)
+    stream["incremental_sync"] = {"type": "IncrementingCountCursor", "cursor_field": "id"}
+
+
+def _without_incremental_sync(stream: dict[str, Any]) -> None:
+    del stream["incremental_sync"]
+
+
+@pytest.mark.parametrize(
+    "make_incompatible, error",
+    [
+        # A DatetimeBasedCursor without a partition router gets a ConcurrentCursor, which ignores the migrated
+        # `state` key and would silently restart from start_datetime.
+        pytest.param(_without_partition_router, "partition_router", id="no_partition_router"),
+        pytest.param(
+            _with_incrementing_count_cursor, "DatetimeBasedCursor", id="incrementing_count_cursor"
+        ),
+        pytest.param(_without_incremental_sync, "DatetimeBasedCursor", id="no_incremental_sync"),
+    ],
+)
+def test_the_migration_is_rejected_on_streams_whose_cursor_cannot_read_the_migrated_state(
+    make_incompatible: Callable[[dict[str, Any]], None], error: str
+) -> None:
+    stream = copy.deepcopy(_child_stream([{"type": "PerPartitionToGlobalStateMigration"}]))
+    make_incompatible(stream)
+
+    with pytest.raises(ValueError, match=error):
+        _source(stream, _PER_PARTITION_STATE).streams({})
 
 
 def _child_stream(state_migrations: Optional[List[Mapping[str, Any]]]) -> Mapping[str, Any]:
@@ -201,26 +215,21 @@ def _child_stream(state_migrations: Optional[List[Mapping[str, Any]]]) -> Mappin
     return stream
 
 
-def _read_children(
-    state_migrations: Optional[List[Mapping[str, Any]]], stream_state: Mapping[str, Any]
-) -> tuple[List[Mapping[str, Any]], Mapping[str, Any]]:
-    manifest = {
-        "version": "6.0.0",
-        "streams": [_child_stream(state_migrations)],
-        "check": {"type": "CheckStream", "stream_names": ["children"]},
-    }
-    catalog = ConfiguredAirbyteCatalog(
-        streams=[
-            ConfiguredAirbyteStream(
-                stream=AirbyteStream(
-                    name="children", json_schema={}, supported_sync_modes=[SyncMode.incremental]
-                ),
-                sync_mode=SyncMode.incremental,
-                destination_sync_mode=DestinationSyncMode.append,
-            )
-        ]
-    )
-    state = [
+_CATALOG = ConfiguredAirbyteCatalog(
+    streams=[
+        ConfiguredAirbyteStream(
+            stream=AirbyteStream(
+                name="children", json_schema={}, supported_sync_modes=[SyncMode.incremental]
+            ),
+            sync_mode=SyncMode.incremental,
+            destination_sync_mode=DestinationSyncMode.append,
+        )
+    ]
+)
+
+
+def _state(stream_state: Mapping[str, Any]) -> List[AirbyteStateMessage]:
+    return [
         AirbyteStateMessage(
             type=AirbyteStateType.STREAM,
             stream=AirbyteStreamState(
@@ -229,9 +238,27 @@ def _read_children(
             ),
         )
     ]
-    source = ConcurrentDeclarativeSource(
-        source_config=manifest, config={}, catalog=catalog, state=state
+
+
+def _source(
+    stream: Mapping[str, Any], stream_state: Mapping[str, Any]
+) -> ConcurrentDeclarativeSource:
+    manifest = {
+        "version": "6.0.0",
+        "streams": [stream],
+        "check": {"type": "CheckStream", "stream_names": ["children"]},
+    }
+    return ConcurrentDeclarativeSource(
+        source_config=manifest, config={}, catalog=_CATALOG, state=_state(stream_state)
     )
+
+
+def _read_children(
+    state_migrations: Optional[List[Mapping[str, Any]]], stream_state: Mapping[str, Any]
+) -> tuple[List[Mapping[str, Any]], Mapping[str, Any]]:
+    source = _source(_child_stream(state_migrations), stream_state)
+    catalog = _CATALOG
+    state = _state(stream_state)
 
     with HttpMocker() as http_mocker:
         http_mocker.get(

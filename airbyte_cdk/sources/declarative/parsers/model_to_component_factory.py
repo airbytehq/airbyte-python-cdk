@@ -378,9 +378,6 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
     ListPartitionRouter as ListPartitionRouterModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
-    PerPartitionToGlobalStateMigration as PerPartitionToGlobalStateMigrationModel,
-)
-from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     MinMaxDatetime as MinMaxDatetimeModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
@@ -415,6 +412,9 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     ParentStreamConfig as ParentStreamConfigModel,
+)
+from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
+    PerPartitionToGlobalStateMigration as PerPartitionToGlobalStateMigrationModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     PredicateValidator as PredicateValidatorModel,
@@ -1280,9 +1280,21 @@ class ModelToComponentFactory:
         declarative_stream: DeclarativeStreamModel,
         **kwargs: Any,
     ) -> PerPartitionToGlobalStateMigration:
-        if not declarative_stream.incremental_sync:
+        # The migrated state is read only by ConcurrentPerPartitionCursor, which the factory builds for a
+        # DatetimeBasedCursor combined with a partition router. Any other cursor ignores the `state` key and
+        # would restart from its start value.
+        if not isinstance(declarative_stream.incremental_sync, DatetimeBasedCursorModel):
             raise ValueError(
-                "PerPartitionToGlobalStateMigration can only be applied with an incremental_sync configuration."
+                "PerPartitionToGlobalStateMigration can only be applied with a DatetimeBasedCursor incremental_sync. "
+                f"Got {type(declarative_stream.incremental_sync).__name__}."
+            )
+        retriever = declarative_stream.retriever
+        if not isinstance(retriever, (SimpleRetrieverModel, AsyncRetrieverModel)) or not getattr(
+            retriever, "partition_router", None
+        ):
+            raise ValueError(
+                "PerPartitionToGlobalStateMigration can only be applied on a SimpleRetriever or AsyncRetriever "
+                "with a partition_router."
             )
         return PerPartitionToGlobalStateMigration()
 
