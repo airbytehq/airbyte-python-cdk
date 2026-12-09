@@ -1102,6 +1102,37 @@ definitions:
       type:
         type: string
         enum: [LegacyToPerPartitionStateMigration]
+  PerPartitionToGlobalStateMigration:
+    title: Per-partition To Global State Migration
+    description:
+      'Moves a stream that saved one cursor per partition onto its global cursor and drops the per-partition entries.
+      Use it when a stream no longer needs per-partition state, for example after its partitions are batched with a GroupingPartitionRouter.
+      The saved global `state` becomes the cursor for every partition; state without a global `state` is left unchanged.
+
+      Example input state:
+      {
+      "use_global_cursor": false,
+      "states": [{"partition": {"id": "1"}, "cursor": {"updated_at": "2024-01-01"}}],
+      "state": {"updated_at": "2024-01-03"},
+      "lookback_window": 3600
+      }
+      Example output state:
+      {
+      "use_global_cursor": true,
+      "state": {"updated_at": "2024-01-03"},
+      "lookback_window": 3600
+      }
+      '
+    type: object
+    required:
+      - type
+    properties:
+      type:
+        type: string
+        enum: [PerPartitionToGlobalStateMigration]
+      $parameters:
+        type: object
+        additionalProperties: true
   IncrementingCountCursor:
     title: Incrementing Count Cursor
     description: Cursor that allows for incremental sync according to a continuously increasing integer.
@@ -1973,6 +2004,7 @@ definitions:
         items:
           anyOf:
             - "$ref": "#/definitions/LegacyToPerPartitionStateMigration"
+            - "$ref": "#/definitions/PerPartitionToGlobalStateMigration"
             - "$ref": "#/definitions/CustomStateMigration"
         default: []
       file_uploader:

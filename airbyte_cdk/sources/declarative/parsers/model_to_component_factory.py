@@ -135,6 +135,9 @@ from airbyte_cdk.sources.declarative.interpolation.interpolated_mapping import I
 from airbyte_cdk.sources.declarative.migrations.legacy_to_per_partition_state_migration import (
     LegacyToPerPartitionStateMigration,
 )
+from airbyte_cdk.sources.declarative.migrations.per_partition_to_global_state_migration import (
+    PerPartitionToGlobalStateMigration,
+)
 from airbyte_cdk.sources.declarative.models import (
     CustomStateMigration,
     PaginationResetLimits,
@@ -373,6 +376,9 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     ListPartitionRouter as ListPartitionRouterModel,
+)
+from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
+    PerPartitionToGlobalStateMigration as PerPartitionToGlobalStateMigrationModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     MinMaxDatetime as MinMaxDatetimeModel,
@@ -883,6 +889,7 @@ class ModelToComponentFactory:
             NoPaginationModel: self.create_no_pagination,
             OAuthAuthenticatorModel: self.create_oauth_authenticator,
             OffsetIncrementModel: self.create_offset_increment,
+            PerPartitionToGlobalStateMigrationModel: self.create_per_partition_to_global_state_migration,
             PageIncrementModel: self.create_page_increment,
             ParentStreamConfigModel: self.create_parent_stream_config_with_substream_wrapper,
             PredicateValidatorModel: self.create_predicate_validator,
@@ -1265,6 +1272,19 @@ class ModelToComponentFactory:
             config,
             declarative_stream.parameters,  # type: ignore # different type is expected here Mapping[str, Any], got Dict[str, Any]
         )
+
+    @staticmethod
+    def create_per_partition_to_global_state_migration(
+        model: PerPartitionToGlobalStateMigrationModel,
+        config: Mapping[str, Any],
+        declarative_stream: DeclarativeStreamModel,
+        **kwargs: Any,
+    ) -> PerPartitionToGlobalStateMigration:
+        if not declarative_stream.incremental_sync:
+            raise ValueError(
+                "PerPartitionToGlobalStateMigration can only be applied with an incremental_sync configuration."
+            )
+        return PerPartitionToGlobalStateMigration()
 
     def create_session_token_authenticator(
         self, model: SessionTokenAuthenticatorModel, config: Config, *, name: str, **kwargs: Any

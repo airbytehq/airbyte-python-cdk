@@ -372,6 +372,11 @@ class LegacyToPerPartitionStateMigration(BaseModel):
     type: Optional[Literal["LegacyToPerPartitionStateMigration"]] = None
 
 
+class PerPartitionToGlobalStateMigration(BaseModel):
+    type: Literal["PerPartitionToGlobalStateMigration"]
+    parameters: Optional[Dict[str, Any]] = Field(None, alias="$parameters")
+
+
 class Clamping(BaseModel):
     target: str = Field(
         ...,
@@ -3115,7 +3120,13 @@ class DeclarativeStream(BaseModel):
         title="Transformations",
     )
     state_migrations: Optional[
-        List[Union[LegacyToPerPartitionStateMigration, CustomStateMigration]]
+        List[
+            Union[
+                LegacyToPerPartitionStateMigration,
+                PerPartitionToGlobalStateMigration,
+                CustomStateMigration,
+            ]
+        ]
     ] = Field(
         [],
         description="Array of state migrations to be applied on the input state",

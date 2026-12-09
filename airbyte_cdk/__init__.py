@@ -115,6 +115,9 @@ from .sources.declarative.interpolation import InterpolatedBoolean, Interpolated
 from .sources.declarative.migrations.legacy_to_per_partition_state_migration import (
     LegacyToPerPartitionStateMigration,
 )
+from .sources.declarative.migrations.per_partition_to_global_state_migration import (
+    PerPartitionToGlobalStateMigration,
+)
 from .sources.declarative.partition_routers import (
     CartesianProductStreamSlicer,
     SinglePartitionRouter,
@@ -263,6 +266,7 @@ __all__ = [
     "MinMaxDatetime",
     "NoAuth",
     "OffsetIncrement",
+    "PerPartitionToGlobalStateMigration",
     "PageIncrement",
     "PaginationStrategy",
     "ParentStreamConfig",
