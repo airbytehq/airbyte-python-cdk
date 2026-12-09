@@ -70,7 +70,7 @@ def run() -> None:
         search=True,
         logo="https://docs.airbyte.com/img/logo-dark.png",
         favicon="https://docs.airbyte.com/img/favicon.png",
-        mermaid=True,
+        # No `mermaid=True`: it makes every page load a script from a CDN, and no page has a diagram.
         docformat="google",
     )
     nl = "\n"
