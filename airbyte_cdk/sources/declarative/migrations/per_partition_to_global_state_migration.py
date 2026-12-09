@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Tuple
 
 from airbyte_cdk.sources.declarative.migrations.state_migration import StateMigration
 
@@ -33,8 +33,9 @@ class PerPartitionToGlobalStateMigration(StateMigration):
 
     With `incremental_dependency`, a saved `parent_state` is kept, so partitions whose parent has not changed are not
     read in the migrated sync. When their parent changes later they start from the global cursor, as on any global
-    cursor, instead of from their own saved cursor. Without a saved `parent_state`, the parent is seeded from the
-    migrated global cursor and re-read from that point.
+    cursor, instead of from their own saved cursor. Without a saved `parent_state`, a parent that uses the same cursor
+    field name is seeded from the migrated global cursor and re-read from that point; any other parent is re-read
+    from its own start.
 
     State is left unchanged when it has no global `state`, or when a partition has no cursor value or a value that
     cannot be parsed, because the migration could not tell how far each partition was read.
@@ -72,12 +73,8 @@ class PerPartitionToGlobalStateMigration(StateMigration):
             or _PER_PARTITION_STATE_KEY not in stream_state
         ):
             return False
-        if self._oldest_cursor_value(stream_state) is None:
-            reason = (
-                "it has no global `state` yet"
-                if self._cursor_field not in (stream_state.get(_GLOBAL_STATE_KEY) or {})
-                else "a cursor value is missing or cannot be parsed"
-            )
+        oldest_value, reason = self._oldest_cursor_value(stream_state)
+        if oldest_value is None:
             logger.info(
                 f"Per-partition state of stream `{self._stream_name}` was not moved to the global cursor because "
                 f"{reason}."
@@ -88,28 +85,37 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     def migrate(self, stream_state: Mapping[str, Any]) -> Mapping[str, Any]:
         migrated: dict[str, Any] = {
             _USE_GLOBAL_CURSOR_KEY: True,
-            _GLOBAL_STATE_KEY: {self._cursor_field: self._oldest_cursor_value(stream_state)},
+            _GLOBAL_STATE_KEY: {self._cursor_field: self._oldest_cursor_value(stream_state)[0]},
         }
         for key in _CARRIED_OVER_KEYS:
             if key in stream_state:
                 migrated[key] = stream_state[key]
         return migrated
 
-    def _oldest_cursor_value(self, stream_state: Mapping[str, Any]) -> Optional[Any]:
+    def _oldest_cursor_value(self, stream_state: Mapping[str, Any]) -> Tuple[Optional[Any], str]:
         """
         Returns the saved cursor value (as written) that parses to the oldest datetime across the global state and
-        every partition, or None if the global state or any partition has no cursor value, or any value cannot be parsed.
+        every partition, or None and the reason the values cannot be compared safely.
         """
-        global_state = stream_state.get(_GLOBAL_STATE_KEY) or {}
-        if self._cursor_field not in global_state:
-            return None
+        global_state = stream_state.get(_GLOBAL_STATE_KEY)
+        if not global_state:
+            return None, "it has no global `state` yet"
+        if not isinstance(global_state, Mapping) or self._cursor_field not in global_state:
+            return None, f"its global `state` has no `{self._cursor_field}` value"
         values = [global_state[self._cursor_field]]
         for entry in stream_state.get(_PER_PARTITION_STATE_KEY) or []:
-            partition_cursor = entry.get("cursor") or {}
-            if self._cursor_field not in partition_cursor:
-                return None
+            partition_cursor = (entry.get("cursor") if isinstance(entry, Mapping) else None) or {}
+            if (
+                not isinstance(partition_cursor, Mapping)
+                or self._cursor_field not in partition_cursor
+            ):
+                return None, f"a partition has no `{self._cursor_field}` value"
             values.append(partition_cursor[self._cursor_field])
         try:
-            return min(values, key=lambda value: self._parse_cursor_value(str(value)))
-        except (ValueError, OverflowError, OSError):
-            return None
+            # Values are parsed as saved, like the runtime cursor does: an epoch saved as a number stays a number.
+            return min(values, key=self._parse_cursor_value), ""
+        except (ValueError, TypeError, OverflowError, OSError):
+            return (
+                None,
+                f"a `{self._cursor_field}` value cannot be parsed with the stream's datetime formats",
+            )
