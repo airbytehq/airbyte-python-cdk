@@ -136,6 +136,32 @@ def test_migrate_picks_the_chronologically_oldest_value(partition_cursor_value: 
     assert _migration("%s").migrate(state)["state"] == {"updated_at": partition_cursor_value}
 
 
+def test_migrate_compares_every_partition_not_only_the_first() -> None:
+    state = {
+        "use_global_cursor": False,
+        "states": [
+            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-18"}},
+            {"partition": {"id": "b"}, "cursor": {"updated_at": "2024-08-19"}},
+            {"partition": {"id": "c"}, "cursor": {"updated_at": "2024-08-01"}},
+        ],
+        "state": {"updated_at": "2024-08-20"},
+    }
+
+    assert _migration().migrate(state)["state"] == {"updated_at": "2024-08-01"}
+
+
+def test_state_the_migration_declines_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-01"}}],
+    }
+
+    with caplog.at_level("INFO", logger="airbyte"):
+        assert not _migration().should_migrate(state)
+
+    assert "was not moved to the global cursor" in caplog.text
+
+
 def test_migrated_state_is_not_migrated_again() -> None:
     migration = _migration()
 
@@ -192,6 +218,13 @@ def test_state_without_the_use_global_cursor_flag_is_migrated() -> None:
         pytest.param(
             {**_PER_PARTITION_STATE, "states": [{"partition": {"id": "a"}}]},
             id="partition_without_cursor",
+        ),
+        pytest.param(
+            {
+                **_PER_PARTITION_STATE,
+                "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": 20240801}}],
+            },
+            id="int_partition_cursor_with_a_text_format",
         ),
         pytest.param({"updated_at": "2024-08-20"}, id="plain_cursor_state"),
         pytest.param({"a": {"updated_at": "2024-08-01"}}, id="legacy_per_partition_state"),
@@ -281,6 +314,28 @@ def test_factory_resolves_an_interpolated_cursor_field_and_every_cursor_datetime
     migration = _factory_migration(_GROUPED_RETRIEVER, incremental_sync)
 
     assert migration.migrate(state)["state"] == {"modified_at": "2024-08-01T00:00:00Z"}
+
+
+def test_factory_uses_the_stream_datetime_format() -> None:
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "999"}}],
+        "state": {"updated_at": "1000"},
+    }
+
+    migration = _factory_migration(_GROUPED_RETRIEVER, _datetime_cursor(datetime_format="%s"))
+
+    assert migration.migrate(state)["state"] == {"updated_at": "999"}
+
+
+def test_an_out_of_range_epoch_cursor_leaves_state_unchanged() -> None:
+    state = {
+        "use_global_cursor": False,
+        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "9" * 20}}],
+        "state": {"updated_at": "1000"},
+    }
+
+    assert not _migration("%s").should_migrate(state)
 
 
 def test_factory_uses_the_cursor_field_chosen_in_the_catalog() -> None:

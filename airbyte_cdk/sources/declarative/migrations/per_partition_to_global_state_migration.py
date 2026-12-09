@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Airbyte, Inc., all rights reserved.
 
+import logging
 from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
@@ -9,6 +10,8 @@ _GLOBAL_STATE_KEY = "state"
 _PER_PARTITION_STATE_KEY = "states"
 _USE_GLOBAL_CURSOR_KEY = "use_global_cursor"
 _CARRIED_OVER_KEYS = ("lookback_window", "parent_state")
+
+logger = logging.getLogger("airbyte")
 
 
 class PerPartitionToGlobalStateMigration(StateMigration):
@@ -20,12 +23,17 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     `use_global_cursor: false` takes precedence over the manifest, so without this migration those connections keep
     collecting per-partition entries.
 
-    The new global cursor is the oldest of the saved global `state` and every partition's cursor, so no partition
-    moves forward. A partition's cursor can be behind the global one because it was not read in the last completed
-    sync (for example its parent did not change) or because it had no newer records; both are kept safe by starting
-    from the oldest. The cost is a one-time re-read from that point. A partition that never returned a record keeps
-    the stream's start value as its cursor, so a single such partition makes that re-read start from the beginning
-    for every partition. Re-read records arrive as duplicates unless the destination deduplicates by primary key.
+    The new global cursor is the oldest of the saved global `state` and every partition's cursor, so every partition
+    read in the migrated sync starts at or before where it stopped. A partition's cursor can be behind the global one
+    because it was not read in the last completed sync (for example its parent did not change) or because it had no
+    newer records; both are kept safe by starting from the oldest. The cost is a one-time re-read from that point. A
+    partition that never returned a record keeps the stream's start value as its cursor, and a leftover entry for a
+    parent that no longer exists keeps its last, possibly very old, cursor; one such entry pulls that re-read back for
+    every partition. Re-read records arrive as duplicates unless the destination deduplicates by primary key.
+
+    With `incremental_dependency`, `parent_state` is kept, so partitions whose parent has not changed are not read in
+    the migrated sync. When their parent changes later they start from the global cursor, as on any global cursor,
+    instead of from their own saved cursor.
 
     State is left unchanged when it has no global `state`, or when a partition has no cursor value or a value that
     cannot be parsed, because the migration could not tell how far each partition was read.
@@ -52,11 +60,18 @@ class PerPartitionToGlobalStateMigration(StateMigration):
         self._parse_cursor_value = parse_cursor_value
 
     def should_migrate(self, stream_state: Mapping[str, Any]) -> bool:
-        return (
-            not stream_state.get(_USE_GLOBAL_CURSOR_KEY, False)
-            and _PER_PARTITION_STATE_KEY in stream_state
-            and self._oldest_cursor_value(stream_state) is not None
-        )
+        if (
+            stream_state.get(_USE_GLOBAL_CURSOR_KEY, False)
+            or _PER_PARTITION_STATE_KEY not in stream_state
+        ):
+            return False
+        if self._oldest_cursor_value(stream_state) is None:
+            logger.info(
+                "Per-partition state was not moved to the global cursor because its cursor values cannot be "
+                "compared safely (no global `state` yet, or a partition cursor is missing or cannot be parsed)."
+            )
+            return False
+        return True
 
     def migrate(self, stream_state: Mapping[str, Any]) -> Mapping[str, Any]:
         migrated: dict[str, Any] = {
@@ -84,5 +99,5 @@ class PerPartitionToGlobalStateMigration(StateMigration):
             values.append(partition_cursor[self._cursor_field])
         try:
             return min(values, key=lambda value: self._parse_cursor_value(str(value)))
-        except ValueError:
+        except (ValueError, OverflowError, OSError):
             return None
