@@ -26,6 +26,7 @@ from airbyte_cdk.sources.utils.schema_helpers import check_config_against_spec_o
 from airbyte_cdk.utils import is_cloud_environment
 from airbyte_cdk.utils.airbyte_secrets_utils import get_secrets, update_secrets
 from airbyte_cdk.utils.outbound_request_filter import (
+    OutboundProxyNotAllowedError,
     cloud_outbound_request_policy,
     init_internal_request_filter,
     log_refused_destination,
@@ -50,7 +51,7 @@ class Destination(Connector, ABC):
     def _run_check(self, config: Mapping[str, Any]) -> Iterable[AirbyteMessage]:
         try:
             check_result = self.check(logger, config)
-        except requests.exceptions.InvalidSchema as exc:
+        except (requests.exceptions.InvalidSchema, OutboundProxyNotAllowedError) as exc:
             traced_exc = AirbyteTracedException.from_exception(
                 exc,
                 failure_type=FailureType.config_error,

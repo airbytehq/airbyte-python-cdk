@@ -73,6 +73,10 @@ class BlockedDestination:
 DenyObserver = Callable[[BlockedDestination], None]
 
 
+class OutboundProxyNotAllowedError(requests.exceptions.ProxyError):
+    """Raised when the outbound request filter refuses a request configured to use a proxy."""
+
+
 def log_refused_destination(blocked: BlockedDestination) -> None:
     """Log a single WARNING line via the `airbyte` logger when a request is refused."""
     parts = [
@@ -174,7 +178,7 @@ def _wrap_session_send() -> None:
         if "proxies" not in kwargs:
             kwargs["proxies"] = resolve_proxies(request, self.proxies, self.trust_env)
         if select_proxy(request.url, kwargs["proxies"]):
-            raise requests.exceptions.ProxyError(
+            raise OutboundProxyNotAllowedError(
                 "The outbound request filter requires a direct connection. Remove the proxy for this endpoint."
             )
         token = _VALIDATED_DESTINATION.set(destination)

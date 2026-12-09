@@ -657,3 +657,58 @@ class TestOutboundRequestFilter:
         assert "Outbound request refused:" in warning_text
         assert "127.0.0.1" in warning_text
         assert secret not in warning_text
+
+    def test_cloud_check_refuses_configured_proxy_as_config_error(
+        self,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example:8443")
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=[
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    ("8.8.8.8", 443),
+                )
+            ],
+        )
+        dial = mocker.patch.object(connection, "create_connection")
+        dest = _StubHttpDestination()
+        config_path = tmp_path / "proxy.json"
+        write_file(config_path, {"url": "https://target.example/"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        assert messages[0].trace is not None
+        assert messages[0].trace.error is not None
+        assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        dial.assert_not_called()
+
+    def test_run_check_preserves_unrelated_proxy_error(
+        self,
+        mocker,
+        destination: Destination,
+        tmp_path: Path,
+    ) -> None:
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {})
+        mocker.patch.object(
+            destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
+        )
+        mocker.patch.object(
+            destination,
+            "check",
+            side_effect=requests.exceptions.ProxyError("upstream proxy connection reset"),
+        )
+
+        with pytest.raises(requests.exceptions.ProxyError, match="upstream proxy connection reset"):
+            list(destination.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
