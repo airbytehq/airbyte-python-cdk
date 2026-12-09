@@ -67,7 +67,10 @@ jobs:
         connector:
           - source-hardcoded-records
           - source-shopify
-          - destination-motherduck # always tested for now; move behind `sql` to test less often
+          # destination-motherduck fails before its tests start: the connector still allows
+          # Python 3.10 (the CDK needs 3.11), and the secrets fetch finds no test secret for it.
+          # When it comes back, consider moving it behind `sql` to test it less often.
+          # - destination-motherduck
           # source-amplitude failing for unrelated issue "date too far back"
           # e.g. https://github.com/airbytehq/airbyte-python-cdk/actions/runs/16053716569/job/45302638848?pr=639
           # - source-amplitude
