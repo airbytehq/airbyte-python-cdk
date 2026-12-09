@@ -151,7 +151,7 @@ jobs:
           echo "Setting version to '$VERSION'"
           echo "VERSION=${VERSION}" >> $GITHUB_ENV
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
-          # Check if version is a prerelease version (will not tag 'latest')
+          # Check if version is a prerelease version for downstream stable-only jobs
           if [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "IS_PRERELEASE=false" >> $GITHUB_ENV
             echo "IS_PRERELEASE=false" >> $GITHUB_OUTPUT
@@ -339,17 +339,6 @@ jobs:
           tags: |
             airbyte/source-declarative-manifest:${{ env.VERSION }}
 
-      - name: Build and push ('latest' tag)
-        # Only run if version is set and IS_PRERELEASE is false
-        if: env.VERSION != '' && env.IS_PRERELEASE == 'false'
-        uses: docker/build-push-action@v5.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            airbyte/source-declarative-manifest:latest
-
   publish_manifest_server:
     name: Publish Manifest Server to DockerHub
     if: >
@@ -445,18 +434,6 @@ jobs:
           push: true
           tags: |
             airbyte/manifest-server:${{ env.VERSION }}
-
-      - name: Build and push ('latest' tag)
-        # Only run if version is set and IS_PRERELEASE is false
-        if: env.VERSION != '' && env.IS_PRERELEASE == 'false'
-        uses: docker/build-push-action@v5.4.0
-        with:
-          context: .
-          file: airbyte_cdk/manifest_server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            airbyte/manifest-server:latest
 
   update-connector-builder:
     # Create a PR against the Builder, to update the CDK version that it uses.

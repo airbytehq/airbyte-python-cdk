@@ -1621,6 +1621,22 @@ class RequestBodyGraphQlQuery(BaseModel):
     query: str = Field(..., description="The GraphQL query to be executed")
 
 
+class ValidateRegex(BaseModel):
+    type: Literal["ValidateRegex"]
+    pattern: str = Field(
+        ...,
+        description="Python regular expression that must match the entire string value. Shorthand character classes such as \\d, \\w, and \\s are Unicode-aware by default. For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.",
+        examples=["[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"],
+        title="Pattern",
+    )
+    error_message: Optional[str] = Field(
+        None,
+        description="Optional guidance for correcting an invalid value.",
+        examples=["Enter a single tenant label."],
+        title="Error Message",
+    )
+
+
 class ValidateAdheresToSchema(BaseModel):
     type: Literal["ValidateAdheresToSchema"]
     base_schema: Union[str, Dict[str, Any]] = Field(
@@ -2521,10 +2537,12 @@ class DpathValidator(BaseModel):
         ],
         title="Field Path",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The condition that the specified config value will be evaluated against",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The condition that the specified config value will be evaluated against",
+            title="Validation Strategy",
+        )
     )
 
 

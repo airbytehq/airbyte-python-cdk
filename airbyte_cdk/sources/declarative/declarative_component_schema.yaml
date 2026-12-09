@@ -5630,6 +5630,7 @@ definitions:
         description: The condition that the specified config value will be evaluated against
         anyOf:
           - "$ref": "#/definitions/ValidateAdheresToSchema"
+          - "$ref": "#/definitions/ValidateRegex"
           - "$ref": "#/definitions/CustomValidationStrategy"
   PredicateValidator:
     title: Predicate Validator
@@ -5666,6 +5667,32 @@ definitions:
         anyOf:
           - "$ref": "#/definitions/ValidateAdheresToSchema"
           - "$ref": "#/definitions/CustomValidationStrategy"
+  ValidateRegex:
+    title: Validate Regex
+    description: Validates that a string matches a regular expression in its entirety. Null and other non-string values are rejected. DpathValidator skips missing keys.
+    type: object
+    required:
+      - type
+      - pattern
+    properties:
+      type:
+        type: string
+        enum: [ValidateRegex]
+      pattern:
+        title: Pattern
+        description: >-
+          Python regular expression that must match the entire string value.
+          Shorthand character classes such as \d, \w, and \s are Unicode-aware by default.
+          For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.
+        type: string
+        examples:
+          - '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+      error_message:
+        title: Error Message
+        description: Optional guidance for correcting an invalid value.
+        type: string
+        examples:
+          - "Enter a single tenant label."
   ValidateAdheresToSchema:
     title: Validate Adheres To Schema
     description: Validates that a user-provided schema adheres to a specified JSON schema.
