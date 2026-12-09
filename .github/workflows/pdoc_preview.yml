@@ -1,3 +1,14 @@
+# Generate Docs (docs preview)
+#
+# What it does: builds the API reference docs with pdoc, so a broken docs build is
+# caught before merge. The result is kept as an artifact of this run only and is not
+# published; `pdoc_publish.yml` publishes the docs site on pushes to `main`.
+# When it runs: on every pull request, and on pushes to `main`.
+# Required check it produces: "preview_docs".
+# Access: read-only token, no secrets, no cloud sign-in. The docs build imports every
+# module, so code from pull requests (including forks) runs here; do not add secrets
+# or write permissions.
+
 name: Generate Docs
 
 on:
@@ -6,6 +17,9 @@ on:
       - main
   pull_request: {}
 
+permissions:
+  contents: read
+
 jobs:
   preview_docs:
     runs-on: ubuntu-24.04
@@ -13,6 +27,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:

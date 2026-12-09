@@ -1,3 +1,12 @@
+# Pytest (Fast)
+#
+# What it does: builds the package (wheel and sdist) and runs the fast unit tests
+# (everything not marked `slow`) with a coverage report.
+# When it runs: on every pull request, and on pushes to `main`.
+# Required checks it produces: "Build and Inspect Python Package" and "Pytest (Fast)".
+# Access: read-only token, no secrets, no cloud sign-in. It runs code from pull
+# requests, including forks, so do not add secrets or write permissions here.
+
 name: Pytest (Fast)
 
 on:
@@ -6,6 +15,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test-build:
     name: Build and Inspect Python Package
@@ -13,6 +25,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
@@ -38,9 +52,10 @@ jobs:
     name: Pytest (Fast)
     runs-on: ubuntu-24.04
     steps:
-      # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
@@ -70,15 +85,6 @@ jobs:
           poetry run coverage html -d htmlcov
           poetry run coverage xml -o htmlcov/coverage.xml
 
-      - name: Publish Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2.26.0
-        if: always() && !cancelled()
-        continue-on-error: true
-        with:
-          check_name: "PyTest Results (Fast)"
-          large_files: true
-          files: |
-            build/test-results/**/*.xml
       - name: Upload coverage to GitHub Artifacts
         if: always()
         uses: actions/upload-artifact@v4.6.2
