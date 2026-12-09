@@ -78,7 +78,6 @@ workflows:
         - 'actions/setup-python@v5.6.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'dorny/paths-filter@v3.0.2'
-        - 'enricomi/publish-unit-test-result-action@v2.26.0'
         - 'snok/install-poetry@v1.4.2'
     '.github/workflows/python_dependency_analysis.yml':
         - 'actions/checkout@v4.4.0'
@@ -297,11 +296,6 @@ dependencies:
         commit: 'sha1-de90cc6fb38fc0963ad72b210f1f284cd68cea36'
         owner_id: 1588572
         repo_id: 265601040
-    'enricomi/publish-unit-test-result-action@v2.26.0':
-        ref: 'v2.26.0'
-        commit: 'sha1-da5b7be67623cd59bbbd1a0ce4f022050a55605f'
-        owner_id: 44700269
-        repo_id: 290227969
     'github/gh-actions-lock@verify/v0.5.1':
         ref: 'verify/v0.5.1'
         commit: 'sha1-5fa07d19c267d19e29f4341f10fdf7f516375038'

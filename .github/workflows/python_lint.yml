@@ -1,3 +1,11 @@
+# Linters
+#
+# What it does: checks the code with Ruff (lint rules and formatting) and MyPy (types).
+# When it runs: on every pull request, and on pushes to `main`.
+# Required checks it produces: "Ruff Lint Check", "Ruff Format Check" and "MyPy Check".
+# Access: read-only token, no secrets, no cloud sign-in. It installs and runs code from pull
+# requests, including forks, so do not add secrets or write permissions here.
+
 name: Linters
 
 on:
@@ -5,6 +13,9 @@ on:
     branches:
       - main
   pull_request: {}
+
+permissions:
+  contents: read
 
 jobs:
   ruff-lint-check:
@@ -14,6 +25,8 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
@@ -40,6 +53,8 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
@@ -66,6 +81,8 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:

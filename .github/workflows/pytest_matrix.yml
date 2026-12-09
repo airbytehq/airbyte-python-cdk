@@ -1,10 +1,15 @@
-# This workflow will run pytest.
+# PyTest Matrix
 #
-# There are two job sets which run in parallel:
-# 1. `pytest-fast`: Run fast tests only, and fail fast so the dev knows asap if they broke something.
-# 2. `pytest`: Run all tests, across multiple Python versions.
-#
-# Note that `pytest-fast` also skips tests that require credentials, allowing it to run on forks.
+# What it does: runs the full unit test suite (everything not marked `linting`, `super_slow`
+# or `flaky`) on each supported Python version, with a coverage report. On a pull request
+# that does not touch the code, the tests or the dependencies, the jobs pass without running tests.
+# When it runs: on every pull request, and on pushes to `main` that change the code, the tests
+# or the dependencies.
+# Required check it produces: "Pytest (All, Python 3.11, Ubuntu)".
+# Access: read-only token (it also reads the pull request's file list), no secrets, no cloud
+# sign-in. It runs code from pull requests, including forks, so do not add secrets or write
+# permissions here.
+
 name: PyTest Matrix
 
 on:
@@ -18,13 +23,14 @@ on:
       - "pyproject.toml"
   pull_request:
 
+permissions:
+  contents: read
+  # `dorny/paths-filter` reads the pull request's file list.
+  pull-requests: read
+
 jobs:
   pytest:
     name: Pytest (All, Python ${{ matrix.python-version }}, ${{ matrix.os }})
-    # Don't run on forks. Run on pushes to main, and on PRs that are not from forks.
-    if: >
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     strategy:
       matrix:
         python-version: [
@@ -49,6 +55,8 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - id: changes
         uses: dorny/paths-filter@v3.0.2
         with:
@@ -98,15 +106,6 @@ jobs:
           poetry run coverage html -d htmlcov
           poetry run coverage xml -o htmlcov/coverage.xml
 
-      - name: Publish Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2.26.0
-        if: always() && !cancelled() && steps.changes.outputs.src == 'true' && matrix.python-version == '3.11'
-        continue-on-error: true
-        with:
-          check_name: "PyTest Results (Full)"
-          large_files: true
-          files: |
-            build/test-results/**/*.xml
       - name: Upload coverage to GitHub Artifacts
         if: always() && steps.changes.outputs.src == 'true'
         uses: actions/upload-artifact@v4.6.2
