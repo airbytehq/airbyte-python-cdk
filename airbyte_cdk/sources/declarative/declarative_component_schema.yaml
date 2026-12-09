@@ -1111,7 +1111,7 @@ definitions:
       A partition that never returned a record keeps the start value as its cursor, and a leftover entry for a parent that no longer exists keeps its last, possibly very old, cursor; one such entry pulls the re-read back for every partition.
       With `incremental_dependency`, a saved `parent_state` is kept, so partitions whose parent has not changed are not read in the migrated sync and later start from the global cursor, as on any global cursor; without one, the parent is re-read from the migrated global cursor when it uses the same cursor field name, and from its own start otherwise. Re-read records are duplicates unless the destination deduplicates by primary key.
       State without a global `state`, or with a partition cursor that is missing or cannot be parsed, is left unchanged.
-      The new global cursor is written in the stream''s `datetime_format`. After LegacyToPerPartitionStateMigration, this migration runs on the following sync, once a global `state` exists. On a StateDelegatingStream, `api_retention_period` is checked against the state as saved, before this migration runs.
+      The new global cursor is written in UTC in the stream''s `datetime_format`. After LegacyToPerPartitionStateMigration, this migration runs on the following sync, once a global `state` exists. On a StateDelegatingStream, `api_retention_period` is checked against the state as saved, before this migration runs.
       A custom partition router is accepted only with `global_substream_cursor: true`, even when it extends GroupingPartitionRouter.
 
       Example input state:

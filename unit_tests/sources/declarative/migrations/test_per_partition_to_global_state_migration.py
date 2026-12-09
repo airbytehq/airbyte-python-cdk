@@ -772,6 +772,29 @@ def test_incremental_dependency_without_parent_state_reads_parents_from_the_migr
     assert final_state["use_global_cursor"] is True
 
 
+def test_a_saved_offset_is_written_back_in_utc() -> None:
+    # "12:00+0200" is 10:00 UTC, older than "11:00Z". Formatted without converting, it would become "12:00Z" and
+    # skip the second partition's records between 11:00 and 12:00.
+    converter = CustomFormatConcurrentStreamStateConverter(
+        "%Y-%m-%dT%H:%M:%SZ", ["%Y-%m-%dT%H:%M:%S%z"]
+    )
+    migration = PerPartitionToGlobalStateMigration(
+        cursor_field="updated_at",
+        parse_cursor_value=converter.parse_timestamp,
+        format_cursor_value=converter.output_format,
+    )
+    state = {
+        "use_global_cursor": False,
+        "states": [
+            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-01T12:00:00+0200"}},
+            {"partition": {"id": "b"}, "cursor": {"updated_at": "2024-08-01T11:00:00Z"}},
+        ],
+        "state": {"updated_at": "2024-08-02T00:00:00Z"},
+    }
+
+    assert migration.migrate(state)["state"] == {"updated_at": "2024-08-01T10:00:00Z"}
+
+
 def _with_child_cursor_datetime_formats(stream: dict[str, Any]) -> None:
     _with_incremental_dependency(stream)
     stream["incremental_sync"]["cursor_datetime_formats"] = ["%Y-%m-%dT%H:%M:%SZ"]

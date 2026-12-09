@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Airbyte, Inc., all rights reserved.
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Tuple
 
 from airbyte_cdk.sources.declarative.migrations.state_migration import StateMigration
@@ -37,7 +37,7 @@ class PerPartitionToGlobalStateMigration(StateMigration):
     field name is seeded from the migrated global cursor and re-read from that point; any other parent is re-read
     from its own start.
 
-    The new global cursor is written in the stream's `datetime_format`, so a parent stream seeded from it reads it
+    The new global cursor is written in UTC in the stream's `datetime_format`, so a parent stream seeded from it reads it
     with its own formats.
 
     When the stream also lists LegacyToPerPartitionStateMigration, legacy state has no global `state` yet, so this
@@ -96,7 +96,10 @@ class PerPartitionToGlobalStateMigration(StateMigration):
             _USE_GLOBAL_CURSOR_KEY: True,
             _GLOBAL_STATE_KEY: {
                 self._cursor_field: self._format_cursor_value(
-                    self._parse_cursor_value(self._oldest_cursor_value(stream_state)[0])
+                    # In UTC, so a format with a literal "Z" does not keep a saved offset's local clock time
+                    self._parse_cursor_value(self._oldest_cursor_value(stream_state)[0]).astimezone(
+                        timezone.utc
+                    )
                 )
             },
         }
