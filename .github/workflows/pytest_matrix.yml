@@ -63,16 +63,21 @@ jobs:
         uses: snok/install-poetry@v1.4.2
         if: steps.changes.outputs.src == 'true'
         with:
-          version: "2.0.1"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         if: steps.changes.outputs.src == 'true'
         with:
           python-version: ${{ matrix.python-version }}
-          cache: "poetry"
       - name: Install dependencies
         if: steps.changes.outputs.src == 'true'
-        run: poetry install --all-extras
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use "python${PYTHON_VERSION}"
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python ${PYTHON_VERSION}."
 
       # Job-specific step(s):
       - name: Run Pytest
