@@ -4024,12 +4024,29 @@ def test_read_concurrent_declarative_source(
     test_name, manifest, pages, expected_records, expected_calls
 ):
     _stream_name = "Rates"
-    with patch.object(SimpleRetriever, "_fetch_next_page", side_effect=pages) as mock_retriever:
+
+    def call_key(stream_slice, next_page_token=None):
+        return json.dumps([dict(stream_slice), next_page_token], sort_keys=True)
+
+    def record_key(record):
+        return json.dumps(record, sort_keys=True)
+
+    # Partitions are read concurrently, so answer each call by its arguments (not in call order)
+    # and compare records and calls without relying on their order.
+    page_by_call = {call_key(*expected.args): page for expected, page in zip(expected_calls, pages)}
+
+    def fetch_next_page(stream_slice, next_page_token=None):
+        return page_by_call[call_key(stream_slice, next_page_token)]
+
+    with patch.object(
+        SimpleRetriever, "_fetch_next_page", side_effect=fetch_next_page
+    ) as mock_retriever:
         output_data = [
             message.record.data for message in _run_read(manifest, _stream_name) if message.record
         ]
-        assert output_data == expected_records
-        mock_retriever.assert_has_calls(expected_calls)
+        assert sorted(output_data, key=record_key) == sorted(expected_records, key=record_key)
+        mock_retriever.assert_has_calls(expected_calls, any_order=True)
+        assert mock_retriever.call_count == len(expected_calls)
 
 
 def test_only_parent_streams_use_cache():

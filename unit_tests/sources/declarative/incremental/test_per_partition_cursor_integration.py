@@ -729,9 +729,21 @@ def test_per_partition_cursor_within_limit(caplog):
         state=initial_state,
     )
 
+    def slice_key(stream_slice):
+        return (
+            tuple(sorted(stream_slice.partition.items())),
+            tuple(sorted(stream_slice.cursor_slice.items())),
+        )
+
+    records_by_slice = {slice_key(records[0].associated_slice): records for records in records_list}
+
+    def read_pages(_records_generator_fn, stream_slice):
+        # Answer by slice, not in call order: the slices are read concurrently.
+        return records_by_slice[slice_key(stream_slice)]
+
     # Use caplog to capture logs
     with caplog.at_level(logging.WARNING, logger="airbyte"):
-        with patch.object(SimpleRetriever, "_read_pages", side_effect=records_list):
+        with patch.object(SimpleRetriever, "_read_pages", side_effect=read_pages):
             with patch.object(ConcurrentPerPartitionCursor, "DEFAULT_MAX_PARTITIONS_NUMBER", 5):
                 output = list(source.read(logger, {}, catalog, initial_state))
 
