@@ -313,7 +313,8 @@ class CursorStateRecorder:
       streams and of the streams with a `ConcurrentCursor` (its partition and its start), on the
       main thread, in the order the RECORD messages are emitted.
 
-    `uninstall` removes both wrappers.
+    `uninstall` removes both wrappers. `move_to` moves them to the source a suite builds to run
+    the read, when that is not the source they were installed on.
     """
 
     FIRST_LIFTED_CLOSES = 100
@@ -342,21 +343,40 @@ class CursorStateRecorder:
         if not isinstance(connector, ConcurrentDeclarativeSource):
             return None
         recorder = cls(connector)
-        recorder._build_streams = connector.streams
-        connector.streams = recorder._streams  # type: ignore[method-assign]
-        concurrent_source = getattr(connector, "_concurrent_source", None)
+        recorder._install()
+        return recorder
+
+    def _install(self) -> None:
+        self._build_streams = self.source.streams
+        self.source.streams = self._streams  # type: ignore[method-assign]
+        concurrent_source = getattr(self.source, "_concurrent_source", None)
         handle_item = getattr(concurrent_source, "_handle_item", None)
         if handle_item is not None:
-            recorder._concurrent_source = concurrent_source
-            recorder._handle_item = handle_item
-            concurrent_source._handle_item = recorder._handle  # type: ignore[union-attr]
-        return recorder
+            self._concurrent_source = concurrent_source
+            self._handle_item = handle_item
+            concurrent_source._handle_item = self._handle  # type: ignore[union-attr]
 
     def uninstall(self) -> None:
         if self._build_streams is not None:
             self.source.__dict__.pop("streams", None)
+            self._build_streams = None
         if self._concurrent_source is not None:
             self._concurrent_source.__dict__.pop("_handle_item", None)
+            self._concurrent_source = None
+            self._handle_item = None
+
+    def move_to(self, source: object) -> None:
+        """Move the hooks to `source`, the source that runs the read.
+
+        A suite's `read` can build another source for the command than the one the hooks were
+        installed on. The hooks stay where they are when `source` is not a
+        `ConcurrentDeclarativeSource`.
+        """
+        if not isinstance(source, ConcurrentDeclarativeSource):
+            return
+        self.uninstall()
+        self.source = source
+        self._install()
 
     @property
     def saw_read(self) -> bool:

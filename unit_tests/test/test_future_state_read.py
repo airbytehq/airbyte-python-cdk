@@ -839,26 +839,79 @@ class _NoArgumentDeclarativeSource(ConcurrentDeclarativeSource):
         )
 
 
-def test_generic_suite_fails_a_declarative_source_built_without_state(tmp_path: Path) -> None:
-    """Without the state, the source would read from its start date and be blamed for it."""
+class _ConfigOnlyDeclarativeSource(ConcurrentDeclarativeSource):
+    """A Python declarative source whose `read` is built for the command, without its state."""
+
+    def __init__(self, config: Any) -> None:
+        super().__init__(
+            config=config,
+            catalog=None,
+            state=None,
+            source_config=copy.deepcopy(_MANIFEST),
+        )
+
+
+class _CatalogConfigStateDeclarativeSource(ConcurrentDeclarativeSource):
+    """A Python declarative source built as its `run.py` builds it, with the read's state."""
+
+    manifest = _MANIFEST
+
+    def __init__(self, catalog: Any, config: Any, state: Any) -> None:
+        super().__init__(
+            config=config,
+            catalog=catalog,
+            state=state,
+            source_config=copy.deepcopy(self.manifest),
+        )
+
+
+def _generic_suite(tmp_path: Path, connector: Any, state: list[Any]) -> SourceTestSuiteBase:
+    """A suite that builds `connector` with the inherited `create_connector`."""
     state_path = tmp_path / STATE_PATH
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps([_items_state("2999-01-01")]))
+    state_path.write_text(json.dumps(state))
 
     class _Suite(SourceTestSuiteBase):
-        connector = _NoArgumentDeclarativeSource
-
         @classmethod
         def get_connector_root_dir(cls) -> Path:
             return tmp_path
+
+    _Suite.connector = connector
+    return _Suite()
+
+
+@pytest.mark.parametrize("connector", [_NoArgumentDeclarativeSource, _ConfigOnlyDeclarativeSource])
+def test_generic_suite_fails_a_declarative_source_built_without_state(
+    tmp_path: Path, connector: Any
+) -> None:
+    """Without the state, the source would read from its start date and be blamed for it."""
+    suite = _generic_suite(tmp_path, connector, [_items_state("2999-01-01")])
 
     with (
         requests_mock.Mocker() as mocker,
         pytest.raises(pytest.fail.Exception, match="without the read's state"),
     ):
-        _Suite().test_read_from_future_state(_future_scenario())
+        suite.test_read_from_future_state(_future_scenario())
 
     assert mocker.call_count == 0
+
+
+def test_generic_suite_reads_a_declarative_source_that_accepts_state_from_the_future_state(
+    tmp_path: Path,
+) -> None:
+    """Its `read` builds the source again with the read's state, as its `run.py` builds it."""
+    suite = _generic_suite(
+        tmp_path, _CatalogConfigStateDeclarativeSource, [_items_state("2999-01-01")]
+    )
+
+    with requests_mock.Mocker() as mocker:
+        mocker.get(
+            "https://api.example.invalid/items",
+            json=[{"id": 1, "updated_at": "2025-01-01"}],
+        )
+        run_without_skip(suite.test_read_from_future_state, _future_scenario())
+
+    assert mocker.call_count == 0, "a stream whose state is in the future requests nothing"
 
 
 def _items_state(value: str) -> dict[str, Any]:
@@ -1151,6 +1204,23 @@ def test_declarative_read_checks_a_state_delegating_stream_with_the_read_state(
     """The suite builds the checked source with the read's state, as the read is built."""
     suite = _declarative_suite(tmp_path, [_items_state(ISO_VALUE)])
     (tmp_path / "manifest.yaml").write_text(yaml.safe_dump(_STATE_DELEGATING_MANIFEST))
+
+    with requests_mock.Mocker() as mocker, pytest.raises(AssertionError) as error:
+        suite.test_read_from_future_state(_future_scenario())
+
+    assert mocker.call_count == 0
+    assert str(error.value).splitlines()[1:] == [f"- {FILE_FORMAT_PROBLEM}"]
+
+
+def test_generic_suite_checks_a_state_delegating_stream_with_the_read_state(
+    tmp_path: Path,
+) -> None:
+    """The checked source is built with the read's state, as the source that reads is."""
+
+    class _StateDelegatingSource(_CatalogConfigStateDeclarativeSource):
+        manifest = _STATE_DELEGATING_MANIFEST
+
+    suite = _generic_suite(tmp_path, _StateDelegatingSource, [_items_state(ISO_VALUE)])
 
     with requests_mock.Mocker() as mocker, pytest.raises(AssertionError) as error:
         suite.test_read_from_future_state(_future_scenario())
