@@ -338,7 +338,12 @@ class DefaultFileBasedStream(AbstractFileBasedStream, IncrementalMixin):
         return file_stream
 
     def infer_schema(self, files: List[RemoteFile]) -> Mapping[str, Any]:
-        loop = asyncio.get_event_loop()
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            # Python 3.14 no longer creates an event loop here when the thread has none.
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
         schema = loop.run_until_complete(self._infer_schema(files))
         # as infer schema returns a Mapping that is assumed to be immutable, we need to create a deepcopy to avoid modifying the reference
         return self._fill_nulls(deepcopy(schema))
