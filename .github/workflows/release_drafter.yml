@@ -27,7 +27,6 @@ jobs:
       contents: write # create and edit the draft release
       pull-requests: read # read the pull requests behind the merged commits
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
     steps:
       - name: Update the release draft
         uses: aaronsteers/semantic-pr-release-drafter@v2.2.0
