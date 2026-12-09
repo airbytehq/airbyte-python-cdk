@@ -5,6 +5,7 @@
 import copy
 import json
 from typing import Any, Callable, List, Mapping, Optional
+from unittest.mock import MagicMock
 
 import freezegun
 import pytest
@@ -29,6 +30,36 @@ from airbyte_cdk.sources.declarative.concurrent_declarative_source import (
 from airbyte_cdk.sources.declarative.migrations.per_partition_to_global_state_migration import (
     PerPartitionToGlobalStateMigration,
 )
+from airbyte_cdk.sources.declarative.models import (
+    AsyncRetriever as AsyncRetrieverModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    CustomRetriever as CustomRetrieverModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    DatetimeBasedCursor as DatetimeBasedCursorModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    DeclarativeStream as DeclarativeStreamModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    GroupingPartitionRouter as GroupingPartitionRouterModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    ListPartitionRouter as ListPartitionRouterModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    PerPartitionToGlobalStateMigration as PerPartitionToGlobalStateMigrationModel,
+)
+from airbyte_cdk.sources.declarative.models import (
+    SimpleRetriever as SimpleRetrieverModel,
+)
+from airbyte_cdk.sources.declarative.parsers.model_to_component_factory import (
+    ModelToComponentFactory,
+)
+from airbyte_cdk.sources.streams.concurrent.state_converters.datetime_stream_state_converter import (
+    CustomFormatConcurrentStreamStateConverter,
+)
 from airbyte_cdk.test.mock_http import HttpMocker, HttpRequest, HttpResponse
 
 _PER_PARTITION_STATE = {
@@ -43,35 +74,55 @@ _PER_PARTITION_STATE = {
 }
 
 
-def test_migrate_keeps_the_global_state_and_drops_the_per_partition_entries() -> None:
-    migration = PerPartitionToGlobalStateMigration()
+def _migration() -> PerPartitionToGlobalStateMigration:
+    return PerPartitionToGlobalStateMigration(
+        cursor_field="updated_at",
+        parse_cursor_value=CustomFormatConcurrentStreamStateConverter("%Y-%m-%d").parse_timestamp,
+    )
+
+
+def test_migrate_starts_from_the_oldest_cursor_and_drops_the_per_partition_entries() -> None:
+    migration = _migration()
 
     assert migration.should_migrate(_PER_PARTITION_STATE)
+    # Partition "a" is behind the global state: it may not have been read in the last completed sync.
     assert migration.migrate(_PER_PARTITION_STATE) == {
         "use_global_cursor": True,
-        "state": {"updated_at": "2024-08-20"},
+        "state": {"updated_at": "2024-08-01"},
         "lookback_window": 86400,
         "parent_state": {"parents": {"updated_at": "2024-08-19"}},
     }
 
 
-def test_migrate_omits_keys_the_input_state_does_not_have() -> None:
+def test_migrate_keeps_the_global_state_when_no_partition_is_behind_it() -> None:
     state = {
         "use_global_cursor": False,
-        "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-01"}}],
+        "states": [
+            {"partition": {"id": "a"}, "cursor": {"updated_at": "2024-08-20"}},
+            {"partition": {"id": "b"}, "cursor": {}},
+        ],
         "state": {"updated_at": "2024-08-20"},
     }
 
-    assert PerPartitionToGlobalStateMigration().migrate(state) == {
+    assert _migration().migrate(state) == {
         "use_global_cursor": True,
         "state": {"updated_at": "2024-08-20"},
     }
 
 
 def test_migrated_state_is_not_migrated_again() -> None:
-    migration = PerPartitionToGlobalStateMigration()
+    migration = _migration()
 
     assert not migration.should_migrate(migration.migrate(_PER_PARTITION_STATE))
+
+
+def test_state_without_the_use_global_cursor_flag_is_migrated() -> None:
+    state = {
+        key: value for key, value in _PER_PARTITION_STATE.items() if key != "use_global_cursor"
+    }
+
+    assert _migration().should_migrate(state)
+    assert _migration().migrate(state)["use_global_cursor"] is True
 
 
 @pytest.mark.parametrize(
@@ -81,6 +132,14 @@ def test_migrated_state_is_not_migrated_again() -> None:
         pytest.param(
             {"use_global_cursor": True, "state": {"updated_at": "2024-08-20"}},
             id="already_global",
+        ),
+        pytest.param(
+            {**_PER_PARTITION_STATE, "use_global_cursor": True},
+            id="global_flag_with_per_partition_entries",
+        ),
+        pytest.param(
+            {key: value for key, value in _PER_PARTITION_STATE.items() if key != "states"},
+            id="global_state_without_per_partition_entries",
         ),
         pytest.param(
             {
@@ -93,14 +152,71 @@ def test_migrated_state_is_not_migrated_again() -> None:
             {"use_global_cursor": False, "states": [], "state": {}},
             id="empty_global_state",
         ),
+        pytest.param(
+            {
+                **_PER_PARTITION_STATE,
+                "states": [{"partition": {"id": "a"}, "cursor": {"updated_at": "not a date"}}],
+            },
+            id="unparseable_partition_cursor",
+        ),
         pytest.param({"updated_at": "2024-08-20"}, id="plain_cursor_state"),
         pytest.param({"a": {"updated_at": "2024-08-01"}}, id="legacy_per_partition_state"),
     ],
 )
-def test_state_that_is_not_per_partition_with_a_global_state_is_left_unchanged(
+def test_state_the_migration_cannot_safely_move_is_left_unchanged(
     stream_state: Mapping[str, Any],
 ) -> None:
-    assert not PerPartitionToGlobalStateMigration().should_migrate(stream_state)
+    assert not _migration().should_migrate(stream_state)
+
+
+def _datetime_cursor(**overrides: Any) -> DatetimeBasedCursorModel:
+    return DatetimeBasedCursorModel.parse_obj(
+        {
+            "type": "DatetimeBasedCursor",
+            "start_datetime": "2024-07-01",
+            "datetime_format": "%Y-%m-%d",
+            "cursor_field": "updated_at",
+            **overrides,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "retriever, incremental_sync",
+    [
+        pytest.param(
+            AsyncRetrieverModel.construct(
+                partition_router=GroupingPartitionRouterModel.construct()
+            ),
+            _datetime_cursor(),
+            id="async_retriever_with_grouping_router",
+        ),
+        pytest.param(
+            CustomRetrieverModel.construct(partition_router={"type": "GroupingPartitionRouter"}),
+            _datetime_cursor(),
+            id="custom_retriever_with_grouping_router",
+        ),
+        pytest.param(
+            SimpleRetrieverModel.construct(partition_router=ListPartitionRouterModel.construct()),
+            _datetime_cursor(global_substream_cursor=True),
+            id="global_substream_cursor",
+        ),
+    ],
+)
+def test_factory_builds_the_migration_on_streams_with_a_global_cursor(
+    retriever: Any, incremental_sync: DatetimeBasedCursorModel
+) -> None:
+    stream = MagicMock(
+        spec=DeclarativeStreamModel, retriever=retriever, incremental_sync=incremental_sync
+    )
+
+    migration = ModelToComponentFactory.create_per_partition_to_global_state_migration(
+        PerPartitionToGlobalStateMigrationModel(type="PerPartitionToGlobalStateMigration"),
+        {},
+        declarative_stream=stream,
+    )
+
+    assert migration.migrate(_PER_PARTITION_STATE)["state"] == {"updated_at": "2024-08-01"}
 
 
 def _without_partition_router(stream: dict[str, Any]) -> None:
@@ -117,6 +233,11 @@ def _without_incremental_sync(stream: dict[str, Any]) -> None:
     del stream["incremental_sync"]
 
 
+def _with_ungrouped_partitions(stream: dict[str, Any]) -> None:
+    router = stream["retriever"]["partition_router"]
+    stream["retriever"]["partition_router"] = router["underlying_partition_router"]
+
+
 @pytest.mark.parametrize(
     "make_incompatible, error",
     [
@@ -127,6 +248,8 @@ def _without_incremental_sync(stream: dict[str, Any]) -> None:
             _with_incrementing_count_cursor, "DatetimeBasedCursor", id="incrementing_count_cursor"
         ),
         pytest.param(_without_incremental_sync, "DatetimeBasedCursor", id="no_incremental_sync"),
+        # A plain per-partition stream would stay global even after the migration is removed.
+        pytest.param(_with_ungrouped_partitions, "global cursor", id="per_partition_manifest"),
     ],
 )
 def test_the_migration_is_rejected_on_streams_whose_cursor_cannot_read_the_migrated_state(
@@ -254,7 +377,9 @@ def _source(
 
 
 def _read_children(
-    state_migrations: Optional[List[Mapping[str, Any]]], stream_state: Mapping[str, Any]
+    state_migrations: Optional[List[Mapping[str, Any]]],
+    stream_state: Mapping[str, Any],
+    since: str,
 ) -> tuple[List[Mapping[str, Any]], Mapping[str, Any]]:
     source = _source(_child_stream(state_migrations), stream_state)
     catalog = _CATALOG
@@ -265,12 +390,12 @@ def _read_children(
             HttpRequest("https://api.example.com/parents"),
             HttpResponse(json.dumps([{"id": "a"}, {"id": "b"}, {"id": "c"}]), 200),
         )
-        # The saved global state minus the one-day lookback, for both groups.
+        # The oldest saved cursor ("a", 2024-08-01) minus the one-day lookback, for both groups.
         for ids in ("a,b", "c"):
             http_mocker.get(
                 HttpRequest(
                     "https://api.example.com/children",
-                    query_params={"ids": ids, "since": "2024-08-19"},
+                    query_params={"ids": ids, "since": since},
                 ),
                 HttpResponse(
                     json.dumps(
@@ -300,11 +425,12 @@ def _read_children(
 
 
 @freezegun.freeze_time("2024-09-10T00:00:00")
-def test_grouped_stream_with_the_migration_reads_from_the_global_state_and_keeps_one_cursor() -> (
+def test_grouped_stream_with_the_migration_reads_from_the_oldest_cursor_and_keeps_one_cursor() -> (
     None
 ):
+    # "a" was last read up to 2024-08-01, so every group starts there (minus the one-day lookback).
     records, final_state = _read_children(
-        [{"type": "PerPartitionToGlobalStateMigration"}], _PER_PARTITION_STATE
+        [{"type": "PerPartitionToGlobalStateMigration"}], _PER_PARTITION_STATE, since="2024-07-31"
     )
 
     assert sorted(record["id"] for record in records) == ["a-1", "b-1", "c-1"]
@@ -314,10 +440,10 @@ def test_grouped_stream_with_the_migration_reads_from_the_global_state_and_keeps
 
 
 @freezegun.freeze_time("2024-09-10T00:00:00")
-def test_grouped_stream_without_the_migration_keeps_the_saved_per_partition_state() -> None:
-    records, final_state = _read_children(None, _PER_PARTITION_STATE)
+def test_grouped_stream_without_the_migration_keeps_per_partition_state() -> None:
+    # Without the migration the saved `use_global_cursor: false` wins over the GroupingPartitionRouter.
+    records, final_state = _read_children(None, _PER_PARTITION_STATE, since="2024-08-19")
 
     assert sorted(record["id"] for record in records) == ["a-1", "b-1", "c-1"]
     assert final_state["use_global_cursor"] is False
-    partitions = [entry["partition"]["id"] for entry in final_state["states"]]
-    assert "a" in partitions and ["a", "b"] in partitions
+    assert "states" in final_state

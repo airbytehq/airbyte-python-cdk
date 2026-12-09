@@ -1106,8 +1106,9 @@ definitions:
     title: Per-partition To Global State Migration
     description:
       'Moves a stream that saved one cursor per partition onto its global cursor and drops the per-partition entries.
-      Use it when a stream no longer needs per-partition state, for example after its partitions are batched with a GroupingPartitionRouter.
-      The saved global `state` becomes the cursor for every partition; state without a global `state` is left unchanged.
+      Use it when the stream''s manifest asks for a global cursor (a GroupingPartitionRouter, or `global_substream_cursor: true`) but connections still hold per-partition state, which otherwise takes precedence.
+      The new global cursor is the oldest of the saved global `state` and every partition''s cursor, so no partition moves forward; this costs a one-time re-read from that point.
+      State without a global `state`, or with a cursor value that cannot be parsed, is left unchanged.
 
       Example input state:
       {
@@ -1119,7 +1120,7 @@ definitions:
       Example output state:
       {
       "use_global_cursor": true,
-      "state": {"updated_at": "2024-01-03"},
+      "state": {"updated_at": "2024-01-01"},
       "lookback_window": 3600
       }
       '

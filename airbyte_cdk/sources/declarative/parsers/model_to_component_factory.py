@@ -889,9 +889,9 @@ class ModelToComponentFactory:
             NoPaginationModel: self.create_no_pagination,
             OAuthAuthenticatorModel: self.create_oauth_authenticator,
             OffsetIncrementModel: self.create_offset_increment,
-            PerPartitionToGlobalStateMigrationModel: self.create_per_partition_to_global_state_migration,
             PageIncrementModel: self.create_page_increment,
             ParentStreamConfigModel: self.create_parent_stream_config_with_substream_wrapper,
+            PerPartitionToGlobalStateMigrationModel: self.create_per_partition_to_global_state_migration,
             PredicateValidatorModel: self.create_predicate_validator,
             PropertiesFromEndpointModel: self.create_properties_from_endpoint,
             PropertyChunkingModel: self.create_property_chunking,
@@ -1283,20 +1283,46 @@ class ModelToComponentFactory:
         # The migrated state is read only by ConcurrentPerPartitionCursor, which the factory builds for a
         # DatetimeBasedCursor combined with a partition router. Any other cursor ignores the `state` key and
         # would restart from its start value.
-        if not isinstance(declarative_stream.incremental_sync, DatetimeBasedCursorModel):
+        incremental_sync = declarative_stream.incremental_sync
+        if not isinstance(incremental_sync, DatetimeBasedCursorModel):
             raise ValueError(
                 "PerPartitionToGlobalStateMigration can only be applied with a DatetimeBasedCursor incremental_sync. "
-                f"Got {type(declarative_stream.incremental_sync).__name__}."
+                f"Got {type(incremental_sync).__name__}."
             )
         retriever = declarative_stream.retriever
-        if not isinstance(retriever, (SimpleRetrieverModel, AsyncRetrieverModel)) or not getattr(
-            retriever, "partition_router", None
-        ):
-            raise ValueError(
-                "PerPartitionToGlobalStateMigration can only be applied on a SimpleRetriever or AsyncRetriever "
-                "with a partition_router."
+        partition_router = (
+            getattr(retriever, "partition_router", None)
+            if isinstance(
+                retriever, (SimpleRetrieverModel, AsyncRetrieverModel, CustomRetrieverModel)
             )
-        return PerPartitionToGlobalStateMigration()
+            else None
+        )
+        if not partition_router:
+            raise ValueError(
+                "PerPartitionToGlobalStateMigration can only be applied on a retriever with a partition_router."
+            )
+        # Saved global state outlives the migration, so only migrate where the manifest itself asks for a global
+        # cursor. Elsewhere the stream would stay global even after the migration is removed.
+        is_grouping_router = isinstance(partition_router, GroupingPartitionRouterModel) or (
+            isinstance(partition_router, dict)
+            and partition_router.get("type") == GroupingPartitionRouterModel.__name__
+        )
+        if not (is_grouping_router or incremental_sync.global_substream_cursor):
+            raise ValueError(
+                "PerPartitionToGlobalStateMigration can only be applied on a stream whose manifest uses a global "
+                "cursor: a GroupingPartitionRouter, or `global_substream_cursor: true` on the incremental_sync."
+            )
+
+        cursor_field = InterpolatedString.create(
+            incremental_sync.cursor_field, parameters=incremental_sync.parameters or {}
+        ).eval(config=config)
+        state_converter = CustomFormatConcurrentStreamStateConverter(
+            datetime_format=incremental_sync.datetime_format,
+            input_datetime_formats=list(incremental_sync.cursor_datetime_formats or []),
+        )
+        return PerPartitionToGlobalStateMigration(
+            cursor_field=cursor_field, parse_cursor_value=state_converter.parse_timestamp
+        )
 
     def create_session_token_authenticator(
         self, model: SessionTokenAuthenticatorModel, config: Config, *, name: str, **kwargs: Any
