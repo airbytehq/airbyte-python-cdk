@@ -35,7 +35,6 @@ workflows:
         - 'snok/install-poetry@v1.4.2'
     '.github/workflows/pdoc_publish.yml':
         - 'actions/checkout@v4.4.0'
-        - 'actions/configure-pages@v5.0.0'
         - 'actions/deploy-pages@v4.0.5'
         - 'actions/setup-python@v5.6.0'
         - 'actions/upload-pages-artifact@v3.0.1'
@@ -149,11 +148,6 @@ dependencies:
         commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/configure-pages@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-983d7736d9b0ae728b81ab479565c72886d7745b'
-        owner_id: 44036562
-        repo_id: 513659658
     'actions/create-github-app-token@v2.2.2':
         ref: 'v2.2.2'
         commit: 'sha1-fee1f7d63c2ff003460e3d139729b119787bc349'

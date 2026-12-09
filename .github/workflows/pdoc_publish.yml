@@ -1,3 +1,15 @@
+# Publish Docs
+#
+# What it does: builds the API reference docs with pdoc and deploys them to the public GitHub
+# Pages site (https://airbytehq.github.io/airbyte-python-cdk/).
+# When it runs: on every push to `main`, or manually from `main`.
+# Required checks it produces: none.
+# Access: the build job has a read-only token and nothing else. Only the deploy job can publish
+# to GitHub Pages (`pages: write`, `id-token: write`, the `github-pages` environment), and it
+# runs no code from this repository. Keep build steps out of the deploy job.
+# Caches: no job here saves or restores a GitHub Actions cache (`cache-mode: none`). What this
+# workflow builds is published, so it must not reuse files that another run saved.
+
 name: Publish Docs
 
 on:
@@ -8,11 +20,10 @@ on:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
+cache-mode: none
 
 # Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
 # However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
@@ -21,29 +32,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish_docs:
+  build_docs:
+    name: Build Docs
+    # The `github-pages` environment only accepts `main`, so do not build from any other branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    environment:
-      name: "github-pages"
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "2.0.1"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
-          cache: "poetry"
-      - name: Setup Pages
-        uses: actions/configure-pages@v5.0.0
 
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       - name: Generate documentation
         run: |
@@ -52,9 +67,21 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3.0.1
         with:
-          # Upload entire repository
           path: "docs/generated"
 
+  publish_docs:
+    name: Deploy to GitHub Pages
+    needs: build_docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write # deploy to GitHub Pages
+      id-token: write # proves to GitHub Pages that the deployment comes from this workflow
+    environment:
+      name: "github-pages"
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4.0.5
