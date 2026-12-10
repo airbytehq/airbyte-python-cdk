@@ -1,13 +1,12 @@
-name: Community PR Welcome Message
+# Posts a welcome comment, from `.github/pr-welcome-internal.md`, on new pull requests from
+# branches in this repo.
+#
+# - Skips forks: their token is read-only, so the comment would fail. `label-community-prs.yml`
+#   posts the community welcome instead.
+# - `chuhlomin/render-template` runs a Docker image that `actions.lock` does not pin: keep the job
+#   token out of the checkout.
 
-# This workflow automatically adds a welcome message to PRs from community contributors (forks)
-# It includes CDK usage instructions and other helpful resources for testing changes
-#
-# MANUAL TESTING INSTRUCTIONS:
-# To manually test this workflow, temporarily uncomment the "synchronize" event type as a workflow trigger.
-# Then the workflow will run for all new commits.
-#
-# Before merging, remember to again comment-out the "synchronize" clause and uncomment the `if:` condition.
+name: PR Welcome Message
 
 on:
   pull_request:
@@ -17,9 +16,15 @@ on:
       # Toggle this line, uncommenting for testing:
       # - synchronize
 
+permissions:
+  contents: read
+
+cache-mode: none
+
 jobs:
   welcome-contributor:
     name: PR Welcome Message
+    if: github.event.pull_request.head.repo.fork == false
     permissions:
       contents: read
       issues: write
@@ -28,15 +33,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Render template
         id: template
         uses: chuhlomin/render-template@v1.4
         with:
-          # Use a different template for internal vs forks (community)
-          template: ${{ github.event.pull_request.head.repo.fork == true && '.github/pr-welcome-community.md' || '.github/pr-welcome-internal.md' }}
+          template: .github/pr-welcome-internal.md
           vars: |
-            repo_name: ${{ github.event.pull_request.head.repo.full_name }}
             branch_name: ${{ github.event.pull_request.head.ref }}
 
       - name: Create comment
