@@ -4,6 +4,7 @@
 
 import traceback
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any, Iterable, Iterator, Mapping
@@ -250,6 +251,17 @@ class DefaultFileBasedStreamTest(unittest.TestCase):
             },
             "type": "object",
         }
+
+    def test_infer_schema_in_a_thread_without_an_event_loop(self) -> None:
+        self._discovery_policy.n_concurrent_requests = 1
+        self._parser.infer_schema.return_value = {"data": {"type": "string"}}
+        files = [RemoteFile(uri="file0", last_modified=self._NOW)]
+
+        # A worker thread has no event loop on any Python version.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            schema = executor.submit(self._stream.infer_schema, files).result()
+
+        assert schema == {"data": {"type": ["null", "string"]}}
 
     def _iter(self, x: Iterable[Any]) -> Iterator[Any]:
         for item in x:
