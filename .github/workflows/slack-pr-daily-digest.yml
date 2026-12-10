@@ -2,7 +2,7 @@
 # (mentioning the review group) and PRs approved or merged since the last digest.
 #
 # - Runs only from `main`, on the schedule or by hand. No pull request code is checked out or run.
-# - PR titles and author logins are cleaned and escaped before they reach Slack.
+# - PR titles are cleaned, and titles and author logins escaped, before they reach Slack.
 # - The Slack webhook is a secret of the `Slack PR Digest` environment, which only `main` can use.
 
 name: Slack PR Daily Digest
@@ -36,11 +36,11 @@ env:
 jobs:
   post-digest:
     name: Post PR Daily Digest
-    # A manual run from another branch would use that branch's copy of this file.
+    # Skips manual runs from other branches. The environment's main-only rule guards the webhook.
     if: github.ref == 'refs/heads/main'
     environment: Slack PR Digest
     permissions:
-      contents: read # read repository metadata for the search
+      contents: read # kept from the setup that last worked on main
       pull-requests: read # search open and merged pull requests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -133,8 +133,8 @@ jobs:
           set -euo pipefail
           # Plain mrkdwn `text` rather than blocks, so a long Monday list cannot
           # hit Slack's 3,000-character section-block limit.
-          # Titles and logins come from contributors: `clean` drops control and invisible characters
-          # and caps the length, `esc` escapes `&`, `<` and `>` so no mention or link can form.
+          # Titles and logins come from contributors. `clean` turns control, format and line-separator
+          # characters into spaces and cuts titles at 150. `esc` escapes `&<>`: no mention or link can form.
           # Never add `link_names` or `parse: full`: a plain `@here` in a title would then notify.
           jq \
             --arg group_id "$SLACK_GROUP_ID" \
@@ -142,7 +142,7 @@ jobs:
             --arg window_phrase "$WINDOW_PHRASE" \
             --arg run_at "$RUN_AT" \
             '
-            def clean: gsub("[\\p{Cc}\\p{Cf}]+"; " ") | if length > 150 then .[0:150] + "…" else . end;
+            def clean: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"; " ") | if length > 150 then .[0:150] + "…" else . end;
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             def count_label: "\(length) \(if length == 1 then "PR" else "PRs" end)";
             def line:
