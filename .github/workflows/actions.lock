@@ -112,11 +112,6 @@ dependencies:
         commit: 'sha1-f9c46b42299873804471af7a5cb066d0a53d7e8c'
         owner_id: 18150651
         repo_id: 1136594300
-    'actions-ecosystem/action-add-labels@v1.1.0':
-        ref: 'v1.1.0'
-        commit: 'sha1-bd52874380e3909a1ac983768df6976535ece7f8'
-        owner_id: 56633079
-        repo_id: 260786220
     'actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32':
         ref: 'v4.1.0'
         commit: 'sha1-a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32'
