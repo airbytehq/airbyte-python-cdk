@@ -106,7 +106,6 @@ workflows:
         - 'github/gh-actions-lock@verify/v0.5.1'
     '.github/workflows/welcome-message.yml':
         - 'actions/checkout@v4.4.0'
-        - 'chuhlomin/render-template@v1.4'
         - 'peter-evans/create-or-update-comment@v4.0.0'
 dependencies:
     'aaronsteers/semantic-pr-release-drafter@v2.2.0':
@@ -249,11 +248,6 @@ dependencies:
         commit: 'sha1-14338bfe0278ead273b3c1189e5aa286ff6709c4'
         owner_id: 916280
         repo_id: 558931550
-    'chuhlomin/render-template@v1.4':
-        ref: 'v1.4'
-        commit: 'sha1-f828bb5c72a3e3af89cb79808cea490166c6f1ce'
-        owner_id: 3620471
-        repo_id: 338697051
     'dawidd6/action-checkout-pr@v1.2.0':
         ref: 'v1.2.0'
         commit: 'sha1-a7598e18433a763b784f17d666372913d8bd4205'

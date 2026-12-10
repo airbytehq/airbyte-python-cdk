@@ -1,10 +1,9 @@
-# Posts a welcome comment, from `.github/pr-welcome-internal.md`, on new pull requests from
-# branches in this repo.
+# Posts a welcome comment, from `.github/pr-welcome-internal.md`, on pull requests opened or
+# reopened from branches in this repo.
 #
 # - Skips forks: their token is read-only, so the comment would fail. `label-community-prs.yml`
 #   posts the community welcome instead.
-# - `chuhlomin/render-template` runs a Docker image that `actions.lock` does not pin: keep the job
-#   token out of the checkout.
+# - Renders the template with `jq` in a script step, so no third-party image runs in this job.
 
 name: PR Welcome Message
 
@@ -24,11 +23,11 @@ cache-mode: none
 jobs:
   welcome-contributor:
     name: PR Welcome Message
-    if: github.event.pull_request.head.repo.fork == false
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
-      contents: read
-      issues: write
-      pull-requests: write
+      contents: read # check out the welcome template
+      issues: write # post the welcome comment
+      pull-requests: write # post the welcome comment
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -37,15 +36,18 @@ jobs:
           persist-credentials: false
 
       - name: Render template
-        id: template
-        uses: chuhlomin/render-template@v1.4
-        with:
-          template: .github/pr-welcome-internal.md
-          vars: |
-            branch_name: ${{ github.event.pull_request.head.ref }}
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          TEMPLATE: .github/pr-welcome-internal.md
+        # A branch name can hold quotes and other shell characters: show a placeholder then.
+        run: |
+          set -euo pipefail
+          jq -Rjs --arg branch "$BRANCH_NAME" '
+            ($branch | if test("^[A-Za-z0-9._/-]+$") then . else "<branch-name>" end) as $branch
+            | gsub("\\{\\{ \\.branch_name \\}\\}"; $branch)' "$TEMPLATE" > "$RUNNER_TEMP/welcome.md"
 
       - name: Create comment
         uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           issue-number: ${{ github.event.pull_request.number }}
-          body: ${{ steps.template.outputs.result }}
+          body-path: ${{ runner.temp }}/welcome.md
