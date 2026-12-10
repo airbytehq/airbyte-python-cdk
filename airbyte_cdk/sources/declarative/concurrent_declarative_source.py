@@ -16,6 +16,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Sequence,
     Set,
 )
 
@@ -62,6 +63,8 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
     StateDelegatingStream as StateDelegatingStreamModel,
 )
 from airbyte_cdk.sources.declarative.parsers.custom_code_compiler import (
+    get_custom_component_class_names,
+    get_custom_component_namespace,
     get_registered_components_module,
 )
 from airbyte_cdk.sources.declarative.parsers.manifest_component_transformer import (
@@ -192,8 +195,16 @@ class ConcurrentDeclarativeSource(Source):
         config_path: Optional[str] = None,
         custom_components_trusted: bool = True,
         builder_request_deadline: Optional[float] = None,
+        custom_component_namespaces: Optional[Sequence[str]] = None,
         **kwargs: Any,
     ) -> None:
+        """
+        :param custom_component_namespaces: Additional modules or packages that the manifest's
+            custom components may be loaded from. By default, custom components are loaded from
+            the connector's components module, from the package the source class is defined in,
+            and by the `class_name` values written in `source_config`. This must describe where
+            the connector's code lives and must never be read from the source config.
+        """
         self.logger = logging.getLogger(f"airbyte.{self.name}")
 
         self._limits = limits
@@ -215,8 +226,22 @@ class ConcurrentDeclarativeSource(Source):
         # cursors. We do this by no longer automatically instantiating RFR cursors when converting
         # the declarative models into runtime components. Concurrent sources will continue to checkpoint
         # incremental streams running in full refresh.
+        # Custom components are limited to the connector's own code. This is worked out here, from
+        # the source class and the manifest as it was handed to this source, before any part of the
+        # manifest is resolved against the config or API responses.
+        source_namespace = get_custom_component_namespace(type(self))
+        component_namespaces = [
+            *(custom_component_namespaces or []),
+            *([source_namespace] if source_namespace else []),
+        ]
+        component_class_names = (
+            get_custom_component_class_names(source_config) if custom_components_trusted else None
+        )
+
         component_factory = ModelToComponentFactory(
             custom_components_trusted=custom_components_trusted,
+            custom_component_namespaces=component_namespaces,
+            custom_component_class_names=component_class_names,
             builder_request_deadline=builder_request_deadline,
             emit_connector_builder_messages=emit_connector_builder_messages,
             message_repository=ConcurrentMessageRepository(queue, message_repository),
@@ -242,6 +267,8 @@ class ConcurrentDeclarativeSource(Source):
             if component_factory
             else ModelToComponentFactory(
                 custom_components_trusted=custom_components_trusted,
+                custom_component_namespaces=component_namespaces,
+                custom_component_class_names=component_class_names,
                 emit_connector_builder_messages=emit_connector_builder_messages,
                 max_concurrent_async_job_count=source_config.get("max_concurrent_async_job_count"),
             )

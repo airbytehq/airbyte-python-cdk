@@ -17,10 +17,13 @@ from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
+    Iterable,
     List,
     Mapping,
     MutableMapping,
     Optional,
+    Set,
     Tuple,
     Type,
     Union,
@@ -135,6 +138,7 @@ from airbyte_cdk.sources.declarative.interpolation.interpolated_mapping import I
 from airbyte_cdk.sources.declarative.migrations.legacy_to_per_partition_state_migration import (
     LegacyToPerPartitionStateMigration,
 )
+from airbyte_cdk.sources.declarative.migrations.state_migration import StateMigration
 from airbyte_cdk.sources.declarative.models import (
     CustomStateMigration,
     PaginationResetLimits,
@@ -515,9 +519,13 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
     ZipfileDecoder as ZipfileDecoderModel,
 )
 from airbyte_cdk.sources.declarative.parsers.custom_code_compiler import (
+    COMPONENTS_MODULE_NAME,
     INJECTED_MANIFEST,
+    SDM_COMPONENTS_MODULE_NAME,
     AirbyteCustomCodeNotPermittedError,
+    AirbyteCustomComponentNotPermittedError,
     custom_code_execution_permitted,
+    is_module_within_namespaces,
 )
 from airbyte_cdk.sources.declarative.parsers.stop_condition_safety import (
     StopConditionSafety,
@@ -563,6 +571,9 @@ from airbyte_cdk.sources.declarative.requesters.paginators.strategies import (
     OffsetIncrement,
     PageIncrement,
     StopConditionPaginationStrategyDecorator,
+)
+from airbyte_cdk.sources.declarative.requesters.paginators.strategies.pagination_strategy import (
+    PaginationStrategy,
 )
 from airbyte_cdk.sources.declarative.requesters.query_properties import (
     PropertiesFromEndpoint,
@@ -623,6 +634,7 @@ from airbyte_cdk.sources.declarative.retrievers.pagination_tracker import Pagina
 from airbyte_cdk.sources.declarative.retrievers.request_window_splitting import (
     RequestWindowSplitting,
 )
+from airbyte_cdk.sources.declarative.retrievers.retriever import Retriever
 from airbyte_cdk.sources.declarative.schema import (
     ComplexFieldType,
     DefaultSchemaLoader,
@@ -682,6 +694,7 @@ from airbyte_cdk.sources.declarative.validators import (
     ValidateAdheresToSchema,
     ValidateRegex,
 )
+from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
 from airbyte_cdk.sources.http_logger import format_http_message
 from airbyte_cdk.sources.message import (
     InMemoryMessageRepository,
@@ -728,6 +741,8 @@ from airbyte_cdk.sources.streams.concurrent.state_converters.datetime_stream_sta
 from airbyte_cdk.sources.streams.concurrent.state_converters.incrementing_count_stream_state_converter import (
     IncrementingCountStreamStateConverter,
 )
+from airbyte_cdk.sources.streams.http.error_handlers.backoff_strategy import BackoffStrategy
+from airbyte_cdk.sources.streams.http.error_handlers.error_handler import ErrorHandler
 from airbyte_cdk.sources.streams.http.error_handlers.response_models import ResponseAction
 from airbyte_cdk.sources.types import Config
 from airbyte_cdk.sources.utils.transform import TransformConfig, TypeTransformer
@@ -764,6 +779,27 @@ _DATETIME_FORMAT_DIRECTIVE_GRANULARITY: List[Tuple[str, datetime.timedelta]] = [
 
 LOGGER = logging.getLogger(f"airbyte.model_to_component_factory")
 
+# The interface a custom component is expected to extend, by the component type it is declared as.
+_CUSTOM_COMPONENT_INTERFACES: Mapping[Type[BaseModel], type] = {
+    CustomAuthenticatorModel: DeclarativeAuthenticator,
+    CustomBackoffStrategyModel: BackoffStrategy,
+    CustomDecoderModel: Decoder,
+    CustomErrorHandlerModel: ErrorHandler,
+    CustomRecordExtractorModel: RecordExtractor,
+    CustomRecordFilterModel: RecordFilter,
+    CustomRequesterModel: Requester,
+    CustomRetrieverModel: Retriever,
+    CustomSchemaLoader: SchemaLoader,
+    CustomSchemaNormalizationModel: TypeTransformer,
+    CustomStateMigration: StateMigration,
+    CustomPaginationStrategyModel: PaginationStrategy,
+    CustomPartitionRouterModel: PartitionRouter,
+    CustomTransformationModel: RecordTransformation,
+    CustomValidationStrategyModel: ValidationStrategy,
+    CustomConfigTransformationModel: ConfigTransformation,
+}
+_WARNED_CUSTOM_COMPONENT_INTERFACES: Set[Tuple[str, str]] = set()
+
 
 class ModelToComponentFactory:
     EPOCH_DATETIME_FORMAT = "%s"
@@ -785,9 +821,32 @@ class ModelToComponentFactory:
         ] = None,
         custom_components_trusted: bool = True,
         builder_request_deadline: Optional[float] = None,
+        custom_component_namespaces: Optional[Iterable[str]] = None,
+        custom_component_class_names: Optional[Iterable[str]] = None,
     ):
+        """
+        :param custom_component_namespaces: Modules or packages, on top of the connector's
+            components module, that a custom component `class_name` may be loaded from. This is
+            where the connector's own code lives, for example `source_<name>`. It must come from
+            the connector's code and never from the source config.
+        :param custom_component_class_names: Fully-qualified `class_name` values that may be loaded
+            wherever they are defined, for example the ones written in the manifest a connector
+            ships. It must never come from the source config.
+        """
         self._init_mappings()
         self._custom_components_trusted = custom_components_trusted
+        self._custom_component_namespaces: Tuple[str, ...] = tuple(
+            dict.fromkeys(
+                (
+                    SDM_COMPONENTS_MODULE_NAME,
+                    COMPONENTS_MODULE_NAME,
+                    *self._as_names(custom_component_namespaces),
+                )
+            )
+        )
+        self._custom_component_class_names: FrozenSet[str] = frozenset(
+            self._as_names(custom_component_class_names)
+        )
         self._limit_pages_fetched_per_slice = limit_pages_fetched_per_slice
         self._limit_slices_fetched = limit_slices_fetched
         self._emit_connector_builder_messages = emit_connector_builder_messages
@@ -1948,6 +2007,7 @@ class ModelToComponentFactory:
             raise AirbyteCustomCodeNotPermittedError
 
         custom_component_class = self._get_class_from_fully_qualified_class_name(model.class_name)
+        self._warn_on_unexpected_custom_component_interface(model, custom_component_class)
         component_fields = get_type_hints(custom_component_class)
         model_args = model.dict()
         model_args["config"] = config
@@ -2016,13 +2076,26 @@ class ModelToComponentFactory:
         return custom_component_class(**kwargs)
 
     @staticmethod
+    def _as_names(names: Optional[Iterable[str]]) -> Tuple[str, ...]:
+        if names is None:
+            return ()
+        if isinstance(names, str):
+            names = (names,)
+        return tuple(name for name in names if isinstance(name, str) and name)
+
     def _get_class_from_fully_qualified_class_name(
+        self,
         full_qualified_class_name: str,
     ) -> Any:
         """Get a class from its fully qualified name.
 
         If a custom components module is needed, we assume it is already registered - probably
         as `source_declarative_manifest.components` or `components`.
+
+        Unless custom code execution is permitted through `AIRBYTE_ENABLE_UNSAFE_CODE`, the name
+        has to point at a class that belongs to the connector: one defined in the connector's
+        components module or in one of `custom_component_namespaces`, or one listed in
+        `custom_component_class_names`. This holds whatever produced the component definition.
 
         Args:
             full_qualified_class_name (str): The fully qualified name of the class (e.g., "module.ClassName").
@@ -2032,18 +2105,39 @@ class ModelToComponentFactory:
 
         Raises:
             ValueError: If the class cannot be loaded.
+            AirbyteCustomCodeNotPermittedError: If loading the class is not permitted.
         """
+        restricted = not custom_code_execution_permitted()
+        if restricted and not self._custom_components_trusted:
+            raise AirbyteCustomCodeNotPermittedError
+
         split = full_qualified_class_name.split(".")
         module_name_full = ".".join(split[:-1])
         class_name = split[-1]
+
+        listed_by_name = full_qualified_class_name in self._custom_component_class_names
+        check_namespace = restricted and not listed_by_name
+        if check_namespace and not is_module_within_namespaces(
+            module_name_full, self._custom_component_namespaces
+        ):
+            raise AirbyteCustomComponentNotPermittedError(
+                class_name=full_qualified_class_name,
+                allowed_namespaces=self._custom_component_namespaces,
+                reason=f"module `{module_name_full}` is not part of the connector",
+            )
 
         try:
             module_ref = importlib.import_module(module_name_full)
         except ModuleNotFoundError as e:
             if split[0] == "source_declarative_manifest":
                 # During testing, the modules containing the custom components are not moved to source_declarative_manifest. In order to run the test, add the source folder to your PYTHONPATH or add it runtime using sys.path.append
+                module_name_with_source_declarative_manifest = ".".join(split[1:-1])
+                if check_namespace and not is_module_within_namespaces(
+                    module_name_with_source_declarative_manifest,
+                    self._custom_component_namespaces,
+                ):
+                    raise ValueError(f"Could not load module `{module_name_full}`.") from e
                 try:
-                    module_name_with_source_declarative_manifest = ".".join(split[1:-1])
                     module_ref = importlib.import_module(
                         module_name_with_source_declarative_manifest
                     )
@@ -2053,11 +2147,59 @@ class ModelToComponentFactory:
                 raise ValueError(f"Could not load module `{module_name_full}`.") from e
 
         try:
-            return getattr(module_ref, class_name)
+            custom_class = getattr(module_ref, class_name)
         except AttributeError as e:
             raise ValueError(
                 f"Could not load class `{class_name}` from module `{module_name_full}`.",
             ) from e
+
+        if not restricted:
+            return custom_class
+
+        if not inspect.isclass(custom_class):
+            raise AirbyteCustomComponentNotPermittedError(
+                class_name=full_qualified_class_name,
+                allowed_namespaces=self._custom_component_namespaces,
+                reason="it does not name a class",
+            )
+
+        # A name that the module merely imports from elsewhere is not the connector's own class.
+        defining_module = getattr(custom_class, "__module__", None) or ""
+        if (
+            check_namespace
+            and defining_module != getattr(module_ref, "__name__", None)
+            and not is_module_within_namespaces(defining_module, self._custom_component_namespaces)
+        ):
+            raise AirbyteCustomComponentNotPermittedError(
+                class_name=full_qualified_class_name,
+                allowed_namespaces=self._custom_component_namespaces,
+                reason=f"the class is defined in module `{defining_module}`, which is not part of the connector",
+            )
+
+        return custom_class
+
+    @staticmethod
+    def _warn_on_unexpected_custom_component_interface(model: Any, custom_class: Any) -> None:
+        """Log a warning, once per class, if a custom component does not extend the interface of its component type."""
+        expected_interface = _CUSTOM_COMPONENT_INTERFACES.get(type(model))
+        if (
+            expected_interface is None
+            or not inspect.isclass(custom_class)
+            or issubclass(custom_class, expected_interface)
+        ):
+            return
+
+        warning_key = (
+            type(model).__name__,
+            f"{custom_class.__module__}.{custom_class.__qualname__}",
+        )
+        if warning_key in _WARNED_CUSTOM_COMPONENT_INTERFACES:
+            return
+        _WARNED_CUSTOM_COMPONENT_INTERFACES.add(warning_key)
+        LOGGER.warning(
+            f"Custom component class `{model.class_name}` is used as a {type(model).__name__} but does not "
+            f"extend `{expected_interface.__name__}`."
+        )
 
     @staticmethod
     def _derive_component_type_from_type_hints(field_type: Any) -> Optional[str]:
@@ -5375,6 +5517,8 @@ class ModelToComponentFactory:
 
         substream_factory = ModelToComponentFactory(
             custom_components_trusted=self._custom_components_trusted,
+            custom_component_namespaces=self._custom_component_namespaces,
+            custom_component_class_names=self._custom_component_class_names,
             connector_state_manager=connector_state_manager,
             limit_pages_fetched_per_slice=self._limit_pages_fetched_per_slice,
             limit_slices_fetched=self._limit_slices_fetched,
