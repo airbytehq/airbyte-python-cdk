@@ -541,3 +541,41 @@ def test_untrusted_source_does_not_load_the_classes_its_manifest_names():
 
     with pytest.raises(AirbyteCustomCodeNotPermittedError):
         source.streams(config={})
+
+
+def test_get_custom_component_class_names_resolves_manifest_references():
+    manifest = {
+        "definitions": {
+            "extractor_class": "a.b.C",
+            "mapped_class": "a.d.E",
+            "extractor": {"type": "CustomRecordExtractor", "class_name": "a.f.G"},
+        },
+        "streams": [
+            {
+                "extractor": {
+                    "type": "CustomRecordExtractor",
+                    "class_name": "#/definitions/extractor_class",
+                },
+                "other_extractor": {"$ref": "#/definitions/extractor"},
+                "components_mapping": [
+                    {
+                        "field_path": ["retriever", "requester", "class_name"],
+                        "value": "#/definitions/mapped_class",
+                    }
+                ],
+            }
+        ],
+    }
+
+    assert get_custom_component_class_names(manifest) == {"a.b.C", "a.d.E", "a.f.G"}
+
+
+def test_get_custom_component_class_names_keeps_manifest_with_invalid_reference():
+    manifest = {
+        "streams": [
+            {"type": "CustomRecordExtractor", "class_name": "a.b.C"},
+            {"type": "CustomRecordExtractor", "class_name": "#/definitions/missing"},
+        ]
+    }
+
+    assert "a.b.C" in get_custom_component_class_names(manifest)

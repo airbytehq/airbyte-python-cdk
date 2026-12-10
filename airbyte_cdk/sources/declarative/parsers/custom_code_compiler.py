@@ -94,9 +94,13 @@ def get_custom_component_class_names(manifest: Any) -> frozenset[str]:
     This covers the `class_name` of each component, and the `value` of each mapping definition
     whose `field_path` ends in `class_name`. It is meant to be called with the manifest a
     connector ships, before any part of it is resolved against the source config or API responses.
+
+    References inside the manifest (`#/definitions/...` and `$ref`) are resolved first, so a
+    `class_name` that points at another part of the same manifest is collected as the name it
+    points at. Resolving references only reads the manifest itself.
     """
     class_names: set[str] = set()
-    pending: list[Any] = [manifest]
+    pending: list[Any] = [_resolve_manifest_references(manifest)]
     while pending:
         node = pending.pop()
         if isinstance(node, Mapping):
@@ -117,6 +121,23 @@ def get_custom_component_class_names(manifest: Any) -> frozenset[str]:
         elif isinstance(node, (list, tuple)):
             pending.extend(node)
     return frozenset(class_names)
+
+
+def _resolve_manifest_references(manifest: Any) -> Any:
+    """Return the manifest with its internal references resolved, or as it is if that fails."""
+    if not isinstance(manifest, Mapping):
+        return manifest
+
+    # Imported here because the reference resolver is not needed by the rest of this module.
+    from airbyte_cdk.sources.declarative.parsers.manifest_reference_resolver import (
+        ManifestReferenceResolver,
+    )
+
+    try:
+        return ManifestReferenceResolver().preprocess_manifest(manifest)
+    except Exception:
+        # An invalid reference is reported when the source pre-processes the manifest.
+        return manifest
 
 
 def _hash_text(input_text: str, hash_type: str = "md5") -> str:
