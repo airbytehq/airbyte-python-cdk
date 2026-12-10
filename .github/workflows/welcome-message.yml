@@ -1,10 +1,12 @@
-# Posts a welcome comment on new pull requests, from `.github/pr-welcome-community.md` for forks
-# and `.github/pr-welcome-internal.md` otherwise.
+# Posts a welcome comment, from `.github/pr-welcome-internal.md`, on new pull requests from
+# branches in this repo.
 #
+# - Skips forks: their token is read-only, so the comment would fail. `label-community-prs.yml`
+#   posts the community welcome instead.
 # - `chuhlomin/render-template` runs a Docker image that `actions.lock` does not pin: keep the job
 #   token out of the checkout.
 
-name: Community PR Welcome Message
+name: PR Welcome Message
 
 on:
   pull_request:
@@ -22,6 +24,7 @@ cache-mode: none
 jobs:
   welcome-contributor:
     name: PR Welcome Message
+    if: github.event.pull_request.head.repo.fork == false
     permissions:
       contents: read
       issues: write
@@ -37,10 +40,8 @@ jobs:
         id: template
         uses: chuhlomin/render-template@v1.4
         with:
-          # Use a different template for internal vs forks (community)
-          template: ${{ github.event.pull_request.head.repo.fork == true && '.github/pr-welcome-community.md' || '.github/pr-welcome-internal.md' }}
+          template: .github/pr-welcome-internal.md
           vars: |
-            repo_name: ${{ github.event.pull_request.head.repo.full_name }}
             branch_name: ${{ github.event.pull_request.head.ref }}
 
       - name: Create comment
