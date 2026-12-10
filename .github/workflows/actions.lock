@@ -21,10 +21,9 @@ workflows:
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'hynek/build-and-inspect-python-package@v2.18.0'
-    '.github/workflows/label-community-issues.yml':
-        - 'actions-ecosystem/action-add-labels@v1.1.0'
+    '.github/workflows/label-community-issues.yml': []
     '.github/workflows/label-community-prs.yml':
-        - 'actions-ecosystem/action-add-labels@v1.1.0'
+        - 'actions/checkout@v4.4.0'
     '.github/workflows/oss-issue-triage.yml':
         - 'actions/create-github-app-token@v3.0.0'
         - 'airbytehq/devin-action@v1.1.3'
@@ -106,7 +105,6 @@ workflows:
         - 'github/gh-actions-lock@verify/v0.5.1'
     '.github/workflows/welcome-message.yml':
         - 'actions/checkout@v4.4.0'
-        - 'chuhlomin/render-template@v1.4'
         - 'peter-evans/create-or-update-comment@v4.0.0'
 dependencies:
     'aaronsteers/semantic-pr-release-drafter@v2.2.0':
@@ -114,11 +112,6 @@ dependencies:
         commit: 'sha1-f9c46b42299873804471af7a5cb066d0a53d7e8c'
         owner_id: 18150651
         repo_id: 1136594300
-    'actions-ecosystem/action-add-labels@v1.1.0':
-        ref: 'v1.1.0'
-        commit: 'sha1-bd52874380e3909a1ac983768df6976535ece7f8'
-        owner_id: 56633079
-        repo_id: 260786220
     'actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32':
         ref: 'v4.1.0'
         commit: 'sha1-a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32'
@@ -249,11 +242,6 @@ dependencies:
         commit: 'sha1-14338bfe0278ead273b3c1189e5aa286ff6709c4'
         owner_id: 916280
         repo_id: 558931550
-    'chuhlomin/render-template@v1.4':
-        ref: 'v1.4'
-        commit: 'sha1-f828bb5c72a3e3af89cb79808cea490166c6f1ce'
-        owner_id: 3620471
-        repo_id: 338697051
     'dawidd6/action-checkout-pr@v1.2.0':
         ref: 'v1.2.0'
         commit: 'sha1-a7598e18433a763b784f17d666372913d8bd4205'

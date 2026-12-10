@@ -3,7 +3,7 @@
 #
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import IOBase
 from os import path
 from typing import Any, ClassVar, Dict, Iterable, List, Mapping, Optional, Set
@@ -416,6 +416,34 @@ class TestSpec(AbstractFileBasedSpec):
             set(),
             id="all_csvs_modified_exactly_on_start_date",
         ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_after_date_only_start_date",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-06", "streams": []},
+            set(),
+            set(),
+            id="all_csvs_modified_before_date_only_start_date",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05T05:54:07+02:00", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_exactly_on_start_date_with_timezone_offset",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05T03:54:07", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_exactly_on_start_date_without_timezone",
+        ),
     ],
 )
 def test_globs_and_prefixes_from_globs(
@@ -719,6 +747,24 @@ def test_staging_paths_are_unique_per_file(
 def test_parse_start_date(start_date_str: str, expected: datetime) -> None:
     reader = TestStreamReader()
     assert reader._parse_start_date(start_date_str) == expected
+
+
+@pytest.mark.parametrize(
+    "start_date_str",
+    [
+        pytest.param("2025-01-01", id="date_only"),
+        pytest.param("2025-01-01T00:00:00", id="without_timezone"),
+        pytest.param("2025-01-01T00:00:00+05:30", id="with_timezone_offset"),
+    ],
+)
+def test_parse_start_date_fallback_returns_a_plain_naive_datetime(start_date_str: str) -> None:
+    reader = TestStreamReader()
+
+    start_date = reader._parse_start_date(start_date_str)
+
+    assert start_date.tzinfo is None
+    # An AirbyteDateTime without a timezone is in UTC again after any arithmetic.
+    assert (start_date + timedelta(0)).tzinfo is None
 
 
 def test_parse_start_date_respects_overridden_date_time_format() -> None:
