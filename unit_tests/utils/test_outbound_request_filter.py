@@ -243,7 +243,7 @@ def test_manifest_server_policy_rejects_normalized_airbyte_hostnames(hostname):
 def test_manifest_server_policy_allows_public_airbyte_frontend(
     mocker, url: str, cnames: tuple[str, ...], canonical_name: str
 ) -> None:
-    underlying_send = mocker.patch.object(Session, "send", return_value=Response())
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
     mocker.patch(
         "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
         return_value=iter(cnames),
