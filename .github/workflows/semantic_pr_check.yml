@@ -1,12 +1,8 @@
-# Verify Semantic PR Title
+# Checks that the PR title starts with an allowed type (fix, feat, docs, ci, chore, build, tests).
+# The title becomes the squash commit message, and its type decides the release notes and the
+# version bump.
 #
-# What it does: checks that the PR title starts with an allowed type (fix, feat, docs,
-# ci, chore, build, tests) and does not say "do not merge". The title becomes the
-# squash commit message, and its type decides the release notes and the version bump.
-# When it runs: on pull requests when they are opened, edited, pushed to, or marked
-# ready for review. Draft PRs are skipped.
-# Required check it produces: "Validate PR title".
-# Access: read-only token (pull requests only), no secrets, no code checkout.
+# - Required check: "Validate PR title"
 
 name: "Verify Semantic PR Title"
 

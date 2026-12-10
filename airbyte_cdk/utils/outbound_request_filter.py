@@ -158,7 +158,7 @@ def _wrap_session_send() -> None:
         destination = _validate_prepared_request(request)
         if "proxies" not in kwargs:
             kwargs["proxies"] = resolve_proxies(request, self.proxies, self.trust_env)
-        if select_proxy(request.url, kwargs["proxies"]):
+        if select_proxy(cast(str, request.url), kwargs["proxies"]):
             raise requests.exceptions.ProxyError(
                 "The outbound request filter requires a direct connection. Remove the proxy for this endpoint."
             )

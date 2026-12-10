@@ -1,23 +1,17 @@
-# CDK Publish
+# Builds the Python package and publishes it to PyPI, and publishes the source-declarative-manifest
+# and manifest-server images to Docker Hub.
 #
-# What it does: builds the Python package, then publishes it to PyPI and publishes the
-# source-declarative-manifest and manifest-server images to Docker Hub. airbyte-platform-internal
-# picks up new releases for the Connector Builder on its own.
-# When it runs: on a pushed `v*` tag (a stable release, made through GitHub Releases), and when
-# started from `main` by the `/prerelease` PR comment or by hand (a prerelease; the `pr` input
-# builds that PR's latest commit). The inputs choose which publish jobs run.
-# Required checks it produces: none.
-# Access: PyPI trusted publishing (`PyPi` environment), Docker Hub sign-in through OIDC
-# (`DockerHub`), and the `SLACK_WEBHOOK_CDK_RELEASES` webhook. Each publish job waits for
-# approval from a dev-apis member. The build job is read-only and runs a PR's code for
-# prereleases; keep secrets out of it.
-# Caches: no job here restores a GitHub Actions cache. What this workflow builds is published, so
-# it must not reuse files that another run saved. Keep it that way when adding or updating actions.
-# Renaming this file also needs the Trusted Publisher settings on PyPI updated.
+# - Stable release: a `v*` tag made through GitHub Releases.
+# - Prerelease: `/prerelease` on a PR, or a manual run from `main`.
+# - Each publish job waits for approval from a dev-apis member.
+# - Renaming this file also needs the Trusted Publisher settings on PyPI updated.
 
 name: CDK Publish
 permissions:
   contents: read
+
+# What this workflow builds is published, so no job may reuse files that another run saved.
+cache-mode: none
 
 on:
   push:
@@ -58,6 +52,7 @@ on:
 jobs:
   build:
     name: Build Python Package
+    # Runs a PR's code for prereleases: keep it read-only and keep secrets out of it.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -101,6 +96,18 @@ jobs:
           ref: ${{ steps.pr.outputs.head-sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check that the release tag is on main
+        # Catches a tag pushed, or a release published, at the wrong commit. It is a guard against
+        # mistakes, not a security boundary: a tag push runs the workflow file of the tagged
+        # commit, so a commit that edits this file can drop the check. That case is left to the
+        # approval on the publish environments.
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at $(git rev-parse HEAD), which is not on main. A release tag is built only from main. To prerelease a PR, comment /prerelease on it."
+            exit 1
+          fi
 
       - name: Detect Prerelease Version using Dunamai
         uses: mtkennerly/dunamai-action@v1.3.0
@@ -230,7 +237,7 @@ jobs:
     needs: [build]
     permissions:
       id-token: write
-      contents: write
+      contents: read
     environment:
       name: PyPi
       url: https://pypi.org/p/airbyte-cdk/
@@ -247,16 +254,6 @@ jobs:
         with:
           name: Packages-${{ github.run_id }}
           path: dist
-
-      - name: Upload wheel to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: svenstaro/upload-release-action@2.11.5
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: dist/*.whl
-          tag: ${{ github.ref }}
-          overwrite: true
-          file_glob: true
 
       - name: Publish to PyPI
         if: >
@@ -299,14 +296,18 @@ jobs:
           name: Packages-${{ github.run_id }}
           path: dist
 
+      # The QEMU and BuildKit images are pinned by digest. To update one, change its tag and its
+      # digest together, in both Docker jobs here and in `docker-build-check.yml`.
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
         with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           cache-binary: false
 
       - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
@@ -400,11 +401,13 @@ jobs:
       - name: Set up QEMU for multi-platform builds
         uses: docker/setup-qemu-action@v3.7.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3.12.0
         with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           cache-binary: false
 
       - name: "Check that the tag is new (version: ${{ env.VERSION || 'none' }})"
