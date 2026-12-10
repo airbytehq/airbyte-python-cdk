@@ -4,7 +4,7 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/auto_merge_notification.yml':
-        - 'bcgov/action-pr-description-add@v2.0.0'
+        - 'bcgov/action-pr-description-add@v2.1.0'
     '.github/workflows/autofix-command.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/create-github-app-token@v2.2.2'
@@ -62,7 +62,7 @@ workflows:
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'mtkennerly/dunamai-action@v1.3.0'
-        - 'pypa/gh-action-pypi-publish@v1.12.4'
+        - 'pypa/gh-action-pypi-publish@v1.14.3'
         - 'slackapi/slack-github-action@v3.0.3'
     '.github/workflows/pytest_fast.yml':
         - 'actions/checkout@v4.4.0'
@@ -88,7 +88,7 @@ workflows:
         - 'aaronsteers/semantic-pr-release-drafter@v2.2.0'
     '.github/workflows/semantic_pr_check.yml':
         - 'actions/github-script@v8.0.0'
-        - 'amannn/action-semantic-pull-request@v6.1.1'
+        - 'amannn/action-semantic-pull-request@v6.1.4'
     '.github/workflows/slack-pr-daily-digest.yml':
         - 'slackapi/slack-github-action@v4.0.0'
     '.github/workflows/slash_command_dispatch.yml':
@@ -222,9 +222,9 @@ dependencies:
             - 'peter-evans/create-or-update-comment@v4'
             - 'peter-evans/create-pull-request@v7'
             - 'stefanzweifel/git-auto-commit-action@v5'
-    'amannn/action-semantic-pull-request@v6.1.1':
-        ref: 'v6.1.1'
-        commit: 'sha1-48f256284bd46cdaab1048c3721360e808335d50'
+    'amannn/action-semantic-pull-request@v6.1.4':
+        ref: 'v6.1.4'
+        commit: 'sha1-66e72920af32222769c386d81f89656ebcb6d6d5'
         owner_id: 4038316
         repo_id: 220418983
     'astral-sh/setup-uv@v5':
@@ -237,9 +237,9 @@ dependencies:
         commit: 'sha1-f0ec1fc3b38f5e7cd731bb6ce540c5af426746bb'
         owner_id: 115962839
         repo_id: 846733598
-    'bcgov/action-pr-description-add@v2.0.0':
-        ref: 'v2.0.0'
-        commit: 'sha1-14338bfe0278ead273b3c1189e5aa286ff6709c4'
+    'bcgov/action-pr-description-add@v2.1.0':
+        ref: 'v2.1.0'
+        commit: 'sha1-2f22183cf5a305aa3d0142f88185f7330c105794'
         owner_id: 916280
         repo_id: 558931550
     'dawidd6/action-checkout-pr@v1.2.0':
@@ -332,13 +332,13 @@ dependencies:
         commit: 'sha1-9bdcd7914ec1b75590b790b844aa3b8eee7c683a'
         owner_id: 18365890
         repo_id: 223691006
-    'pypa/gh-action-pypi-publish@v1.12.4':
-        ref: 'v1.12.4'
-        commit: 'sha1-76f52bc884231f62b9a034ebfe128415bbaabdfc'
+    'pypa/gh-action-pypi-publish@v1.14.3':
+        ref: 'v1.14.3'
+        commit: 'sha1-7245906fb61fa33a13554f9d5fb856fe61758086'
         owner_id: 647025
         repo_id: 178055147
         uses:
-            - 'actions/setup-python@v5'
+            - 'actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405'
     'slackapi/slack-github-action@v3.0.3':
         ref: 'v3.0.3'
         commit: 'sha1-45a88b9581bfab2566dc881e2cd66d334e621e2c'
