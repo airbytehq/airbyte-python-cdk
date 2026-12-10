@@ -1,3 +1,8 @@
+# Checks the code with Ruff (lint rules and formatting) and MyPy (types).
+#
+# - Required checks: "Ruff Lint Check", "Ruff Format Check", "MyPy Check"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
+
 name: Linters
 
 on:
@@ -5,6 +10,9 @@ on:
     branches:
       - main
   pull_request: {}
+
+permissions:
+  contents: read
 
 jobs:
   ruff-lint-check:
@@ -14,17 +22,22 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "2.0.1"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
-          cache: "poetry"
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       # Job-specific step(s):
       - name: Run lint check
@@ -37,17 +50,22 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "1.8.4"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
-          cache: "poetry"
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       # Job-specific step(s):
       - name: Check code format
@@ -60,17 +78,22 @@ jobs:
       # Common steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "1.8.4"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
-          cache: "poetry"
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       # Job-specific step(s):
 

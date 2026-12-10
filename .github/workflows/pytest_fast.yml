@@ -1,11 +1,7 @@
-# Pytest (Fast)
+# Builds the package and runs the fast unit tests (everything not marked `slow`).
 #
-# What it does: builds the package (wheel and sdist) and runs the fast unit tests
-# (everything not marked `slow`) with a coverage report.
-# When it runs: on every pull request, and on pushes to `main`.
-# Required checks it produces: "Build and Inspect Python Package" and "Pytest (Fast)".
-# Access: read-only token, no secrets, no cloud sign-in. It runs code from pull
-# requests, including forks, so do not add secrets or write permissions here.
+# - Required checks: "Build and Inspect Python Package", "Pytest (Fast)"
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
 
 name: Pytest (Fast)
 
@@ -31,7 +27,7 @@ jobs:
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "2.0.1"
+          version: "2.5.1"
 
       - name: Check Poetry lock file is current
         run: poetry check
@@ -59,14 +55,17 @@ jobs:
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "2.0.1"
+          version: "2.5.1"
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.11"
-          cache: "poetry"
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Poetry itself runs on the runner's own Python: name the version to build on, then fail if it is another.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       - name: Run Pytest with Coverage (Fast Tests Only)
         timeout-minutes: 20
