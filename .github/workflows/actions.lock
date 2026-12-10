@@ -23,7 +23,7 @@ workflows:
         - 'hynek/build-and-inspect-python-package@v2.18.0'
     '.github/workflows/label-community-issues.yml': []
     '.github/workflows/label-community-prs.yml':
-        - 'actions-ecosystem/action-add-labels@v1.1.0'
+        - 'actions/checkout@v4.4.0'
     '.github/workflows/oss-issue-triage.yml':
         - 'actions/create-github-app-token@v3.0.0'
         - 'airbytehq/devin-action@v1.1.3'
