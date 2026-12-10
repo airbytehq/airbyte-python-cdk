@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 from airbyte_protocol_dataclasses.models import ConfiguredAirbyteStream
 from isodate import parse_duration
-from jinja2.exceptions import UndefinedError
+from jinja2.exceptions import TemplateSyntaxError, UndefinedError
 from pydantic.v1 import BaseModel
 from requests import Response
 
@@ -137,6 +137,7 @@ from airbyte_cdk.sources.declarative.incremental import (
 )
 from airbyte_cdk.sources.declarative.interpolation import InterpolatedString
 from airbyte_cdk.sources.declarative.interpolation.interpolated_mapping import InterpolatedMapping
+from airbyte_cdk.sources.declarative.interpolation.jinja import JinjaInterpolation
 from airbyte_cdk.sources.declarative.migrations.legacy_to_per_partition_state_migration import (
     LegacyToPerPartitionStateMigration,
 )
@@ -6162,8 +6163,28 @@ class ModelToComponentFactory:
             keys,
         )
 
-    # A Jinja expression that reads `parameters`, e.g. `{{ parameters['path'] }}`.
-    _PARAMETERS_REFERENCE = re.compile(r"\{[{%][^}]*\bparameters\b")
+    @classmethod
+    def _reads_parameters(cls, value: Any) -> bool:
+        """Whether a Jinja template in `value`, a key or a value at any depth, reads `parameters`.
+
+        Asks Jinja which variables each template uses, so an expression such as
+        `{{ {'a': '/a'}[parameters['name']] }}` counts too. A template that does not parse counts
+        as reading them: keying it by its parameters only costs sharing.
+        """
+        if isinstance(value, str):
+            if "{{" not in value and "{%" not in value:
+                return False
+            try:
+                return "parameters" in JinjaInterpolation._find_undeclared_variables(value)
+            except TemplateSyntaxError:
+                return True
+        if isinstance(value, Mapping):
+            return any(
+                cls._reads_parameters(k) or cls._reads_parameters(v) for k, v in value.items()
+            )
+        if isinstance(value, list):
+            return any(cls._reads_parameters(item) for item in value)
+        return False
 
     @classmethod
     def _credential_authenticator_cache_key(cls, model: BaseModel) -> Any:
@@ -6182,7 +6203,7 @@ class ModelToComponentFactory:
           custom component therefore gets an instance per stream rather than a shared one.
         """
         declared = cls._declared_fields(model, keep_parameters=False)
-        if cls._PARAMETERS_REFERENCE.search(json.dumps(declared, sort_keys=True, default=str)):
+        if cls._reads_parameters(declared):
             return cls._declared_fields(model, keep_parameters=True)
         return declared
 

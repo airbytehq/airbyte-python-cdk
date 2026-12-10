@@ -15,7 +15,12 @@ import requests
 from airbyte_cdk.models import FailureType
 from airbyte_cdk.sources.declarative.auth.declarative_authenticator import DeclarativeAuthenticator
 from airbyte_cdk.sources.declarative.exceptions import ReadException
-from airbyte_cdk.sources.streams.call_rate import RequestMatcher, deadline_exceeded, remaining_time
+from airbyte_cdk.sources.streams.call_rate import (
+    DeadlineExceeded,
+    RequestMatcher,
+    deadline_exceeded,
+    remaining_time,
+)
 from airbyte_cdk.sources.streams.http import HttpClient
 from airbyte_cdk.sources.streams.http.error_handlers import HttpStatusErrorHandler
 from airbyte_cdk.sources.streams.http.error_handlers.default_error_mapping import (
@@ -314,6 +319,9 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
         # Logs in or refreshes when a credential's token is missing or expired.
         try:
             return str(self._credentials[token].get_auth_header()[self._header])
+        except DeadlineExceeded:
+            # Running out of time is the operation's limit, not this credential's fault.
+            raise
         except _LOGIN_ERRORS as error:
             raise self._credential_error(token, error) from error
 
@@ -379,6 +387,8 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
                 # An API-key header names itself from its token, so this can log in.
                 try:
                     headers.add(authenticator.auth_header)
+                except DeadlineExceeded:
+                    raise
                 except _LOGIN_ERRORS as error:
                     raise self._credential_error(key, error) from error
             if len(headers) != 1 or "" in headers:
@@ -662,6 +672,8 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
                 headers=self._quota_status_headers,
                 request_kwargs={},
             )
+        except DeadlineExceeded:
+            raise
         except _LOGIN_ERRORS as error:
             if self._static_tokens:
                 # The key is the token itself: re-raise without naming it.

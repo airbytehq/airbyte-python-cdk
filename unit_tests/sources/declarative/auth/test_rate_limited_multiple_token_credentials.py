@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from typing import Any, List, Mapping, Optional
+from unittest.mock import patch
 
 import freezegun
 import pytest
@@ -29,6 +30,7 @@ from airbyte_cdk.sources.declarative.parsers.manifest_component_transformer impo
 from airbyte_cdk.sources.declarative.parsers.model_to_component_factory import (
     ModelToComponentFactory,
 )
+from airbyte_cdk.sources.streams.call_rate import DeadlineExceeded, deadline_exceeded
 from airbyte_cdk.utils import AirbyteTracedException
 
 API_URL = "https://api.example.com"
@@ -585,17 +587,24 @@ def test_factory_does_not_share_instances_across_different_login_definitions():
     assert first is not second
 
 
-def test_factory_keys_a_login_that_reads_parameters_by_those_parameters(requests_mock):
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/{{ parameters['login_prefix'] }}/{{ config['credential']['id'] }}",
+        # a `}` before `parameters` in the same expression
+        "{{ {'login': '/login', 'alt': '/alt'}[parameters['login_prefix']] }}/{{ config['credential']['id'] }}",
+        "/{{ '}' and parameters['login_prefix'] }}/{{ config['credential']['id'] }}",
+        "{% set prefix = parameters['login_prefix'] %}/{{ prefix }}/{{ config['credential']['id'] }}",
+    ],
+    ids=["expression", "dict_literal", "brace_in_string", "statement"],
+)
+def test_factory_keys_a_login_that_reads_parameters_by_those_parameters(requests_mock, path):
     # `login_prefix` reaches the login requester only as an undeclared extra, which the cache key
     # ignores, so only the `parameters` reference in `path` can tell the two streams apart.
     requests_mock.get(QUOTA_STATUS_URL, json=_quota_status_body())
     for prefix in ("login", "alt"):
         requests_mock.post(f"{API_URL}/{prefix}/111", json={"token": f"{prefix}-111"})
-    model = _model(
-        authenticator=_session_authenticator(
-            {"path": "/{{ parameters['login_prefix'] }}/{{ config['credential']['id'] }}"}
-        )
-    )
+    model = _model(authenticator=_session_authenticator({"path": path}))
     factory = ModelToComponentFactory()
     config = {"accounts": ACCOUNTS[:1]}
 
@@ -1506,3 +1515,99 @@ def test_a_static_token_is_never_named_by_a_header_lookup(requests_mock):
     authenticator = _static_authenticator(header="")
 
     assert authenticator.token == "Bearer token_1"
+
+
+@pytest.mark.parametrize(
+    "value, reads",
+    [
+        ("/{{ config['credential']['id'] }}", False),
+        ("/parameters/{{ config['credential']['id'] }}", False),
+        ({"body": ["{{ parameters.scope }}"]}, True),
+        ({"{{ parameters.header }}": "value"}, True),
+        ("{{ parameters['path'] ", True),
+    ],
+    ids=["config_only", "plain_text", "nested_value", "templated_key", "unparseable"],
+)
+def test_reads_parameters_asks_jinja_and_errs_on_the_side_of_keying(value, reads):
+    assert ModelToComponentFactory._reads_parameters(value) is reads
+
+
+# --- request deadline -------------------------------------------------------------------------
+
+
+class _TimingOutCredential(_RefreshingCredential):
+    """A credential whose login runs out of the operation's time after `calls_left` uses."""
+
+    def __init__(self, name: str, calls_left: int, in_header: bool = False) -> None:
+        super().__init__(name)
+        self.calls_left = calls_left
+        self.in_header = in_header
+
+    def _use(self) -> None:
+        if self.calls_left <= 0:
+            raise deadline_exceeded()
+        self.calls_left -= 1
+
+    @property
+    def auth_header(self) -> str:
+        if self.in_header:
+            self._use()
+        return super().auth_header
+
+    @property
+    def token(self) -> str:
+        self._use()
+        return super().token
+
+
+@pytest.mark.parametrize(
+    "calls_left, in_header",
+    [(0, False), (1, False), (0, True)],
+    ids=["quota_status_request", "signing_a_request", "resolving_the_header"],
+)
+def test_running_out_of_time_during_a_login_is_not_blamed_on_the_credential(
+    requests_mock, calls_left, in_header
+):
+    requests_mock.get(QUOTA_STATUS_URL, json=_quota_status_body())
+    credential = _TimingOutCredential("a", calls_left=calls_left, in_header=in_header)
+    authenticator = _authenticator([RotatingCredential("a", credential)])
+
+    with pytest.raises(DeadlineExceeded) as raised:
+        authenticator(_request())
+
+    assert raised.value.message == deadline_exceeded().message
+    assert raised.value.failure_type == FailureType.transient_error
+    assert raised.value.__cause__ is None
+
+
+def test_factory_passes_the_request_deadline_to_every_credential_and_quota_client():
+    deadline = time.monotonic() + 30
+    authenticator = ModelToComponentFactory(
+        builder_request_deadline=deadline
+    ).create_rate_limited_multiple_token_authenticator(
+        _model(), {"accounts": ACCOUNTS}, name="stream"
+    )
+
+    assert authenticator._deadline == deadline
+    assert {client._deadline for client in authenticator._token_to_http_client.values()} == {
+        deadline
+    }
+    assert _login_requester_of(authenticator)._http_client._deadline == deadline
+
+
+def test_credentials_exhaustion_wait_stops_at_the_request_deadline(requests_mock):
+    requests_mock.get(QUOTA_STATUS_URL, json=_quota_status_body(remaining=0))
+    _, _, credentials = _two_credentials()
+    authenticator = RateLimitedMultipleTokenAuthenticator(
+        tokens=[],
+        quotas=_quotas(),
+        quota_status_url=QUOTA_STATUS_URL,
+        credentials=credentials,
+        deadline=time.monotonic() + 1,
+    )
+
+    with patch.object(authenticator, "_sleep_with_heartbeat") as sleep:
+        with pytest.raises(AirbyteTracedException, match="Rate limit is exceeded"):
+            authenticator(_request())
+
+    sleep.assert_not_called()
