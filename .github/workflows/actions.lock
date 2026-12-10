@@ -21,8 +21,7 @@ workflows:
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'hynek/build-and-inspect-python-package@v2.18.0'
-    '.github/workflows/label-community-issues.yml':
-        - 'actions-ecosystem/action-add-labels@v1.1.0'
+    '.github/workflows/label-community-issues.yml': []
     '.github/workflows/label-community-prs.yml':
         - 'actions-ecosystem/action-add-labels@v1.1.0'
     '.github/workflows/oss-issue-triage.yml':
