@@ -43,13 +43,15 @@ _CNAME_RESOLVER: dns.resolver.Resolver | None = None
 
 _MANIFEST_SERVER_BLOCKED_HOSTS = frozenset(
     {
-        "api.airbyte.com",
         "cloud.airbyte.com",
         "cloud.airbyte.io",
         "connectors.airbyte.com",
         "mcp.airbyte.com",
     }
 )
+_ALLOWED_HOST_DNS_ALIASES: dict[str, frozenset[str]] = {
+    "api.airbyte.com": frozenset({"cloud.airbyte.io"}),
+}
 _MANIFEST_SERVER_BLOCKED_SUFFIXES = frozenset(
     {
         "1u.ms",
@@ -224,10 +226,14 @@ def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestinatio
     try:
         hostname = _normalize_hostname(raw_hostname)
         _reject_blocked_hostname(hostname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
+        allowed_dns_aliases = _ALLOWED_HOST_DNS_ALIASES.get(hostname, frozenset())
 
         if _ACTIVE_POLICY.inspect_cname_chain and not _is_ip_literal(hostname):
             for cname in _resolve_cname_chain(hostname):
-                _reject_blocked_hostname(cname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
+                if cname not in allowed_dns_aliases:
+                    _reject_blocked_hostname(
+                        cname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port
+                    )
 
         address_info_entries = socket.getaddrinfo(
             raw_hostname,
@@ -238,12 +244,11 @@ def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestinatio
         for entry in address_info_entries:
             canonical_name = entry[3]
             if canonical_name:
-                _reject_blocked_hostname(
-                    _normalize_hostname(canonical_name),
-                    _ACTIVE_POLICY,
-                    scheme=scheme,
-                    port=telemetry_port,
-                )
+                canonical_name = _normalize_hostname(canonical_name)
+                if canonical_name not in allowed_dns_aliases:
+                    _reject_blocked_hostname(
+                        canonical_name, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port
+                    )
             ip = ipaddress.ip_address(entry[4][0])
             _reject_blocked_ip(ip, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
             validated_addresses[str(ip)] = None
