@@ -1621,6 +1621,22 @@ class RequestBodyGraphQlQuery(BaseModel):
     query: str = Field(..., description="The GraphQL query to be executed")
 
 
+class ValidateRegex(BaseModel):
+    type: Literal["ValidateRegex"]
+    pattern: str = Field(
+        ...,
+        description="Python regular expression that must match the entire string value. Shorthand character classes such as \\d, \\w, and \\s are Unicode-aware by default. For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.",
+        examples=["[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"],
+        title="Pattern",
+    )
+    error_message: Optional[str] = Field(
+        None,
+        description="Optional guidance for correcting an invalid value.",
+        examples=["Enter a single tenant label."],
+        title="Error Message",
+    )
+
+
 class ValidateAdheresToSchema(BaseModel):
     type: Literal["ValidateAdheresToSchema"]
     base_schema: Union[str, Dict[str, Any]] = Field(
@@ -2521,10 +2537,12 @@ class DpathValidator(BaseModel):
         ],
         title="Field Path",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The condition that the specified config value will be evaluated against",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The condition that the specified config value will be evaluated against",
+            title="Validation Strategy",
+        )
     )
 
 
@@ -2991,6 +3009,19 @@ class FileUploader(BaseModel):
             "{{ record.id }}/{{ record.file_name }}/",
             "{{ record.id }}_{{ record.file_name }}/",
         ],
+    )
+    max_file_size_bytes: Optional[int] = Field(
+        None,
+        ge=1,
+        description="Maximum number of bytes per downloaded file. Defaults to 1500000000. Builder test reads never exceed 10485760 bytes per file.",
+    )
+    allowed_extensions: Optional[List[str]] = Field(
+        None,
+        description="Allowed final filename extensions (case-insensitive, optional leading dot). Requires a matching file signature. Supported extensions are gif, gz, jpeg, jpg, pdf, png, tif, tiff, and zip.",
+    )
+    allowed_content_types: Optional[List[str]] = Field(
+        None,
+        description="Allowed HTTP Content-Type media types (case-insensitive, parameters ignored). Requires a matching file signature. Supported types are application/gzip, application/pdf, application/zip, image/gif, image/jpeg, image/png, and image/tiff.",
     )
     parameters: Optional[Dict[str, Any]] = Field(None, alias="$parameters")
 

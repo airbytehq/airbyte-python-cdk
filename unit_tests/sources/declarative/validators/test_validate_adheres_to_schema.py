@@ -128,3 +128,51 @@ class TestValidateAdheresToSchema(TestCase):
         validator = ValidateAdheresToSchema(schema=schema)
 
         validator.validate('{"id": 1, "name": "John Doe"}')
+
+    def test_given_external_schema_reference_when_validate_then_raises_error(self):
+        for reference_keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
+            with self.subTest(reference_keyword=reference_keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={reference_keyword: "https://example.com/schema.json"}
+                )
+
+                with pytest.raises(ValueError, match="External JSON Schema references"):
+                    validator.validate({})
+
+    def test_reference_keywords_in_literal_schema_data_are_allowed(self):
+        data = {
+            "$ref": "https://example.invalid/value",
+            "$dynamicRef": "https://example.invalid/value",
+        }
+        for keyword, value in (
+            ("examples", [data]),
+            ("default", data),
+            ("const", data),
+            ("enum", [data]),
+        ):
+            with self.subTest(keyword=keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={"properties": {"default": {keyword: value}}}
+                )
+                validator.validate({"default": data})
+
+    def test_external_references_in_nested_schemas_are_rejected(self):
+        for keyword in ("properties", "$defs"):
+            with self.subTest(keyword=keyword):
+                validator = ValidateAdheresToSchema(
+                    schema={
+                        keyword: {"examples": {"items": {"$ref": "https://example.invalid/schema"}}}
+                    }
+                )
+                with pytest.raises(ValueError, match="External JSON Schema references"):
+                    validator.validate({})
+
+    def test_given_local_schema_reference_when_validate_then_succeeds(self):
+        validator = ValidateAdheresToSchema(
+            schema={
+                "$defs": {"record": {"type": "object", "required": ["id"]}},
+                "$ref": "#/$defs/record",
+            }
+        )
+
+        validator.validate({"id": 1})

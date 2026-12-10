@@ -15,7 +15,7 @@ import requests
 from airbyte_cdk.models import FailureType
 from airbyte_cdk.sources.declarative.auth.declarative_authenticator import DeclarativeAuthenticator
 from airbyte_cdk.sources.declarative.exceptions import ReadException
-from airbyte_cdk.sources.streams.call_rate import RequestMatcher
+from airbyte_cdk.sources.streams.call_rate import RequestMatcher, deadline_exceeded, remaining_time
 from airbyte_cdk.sources.streams.http import HttpClient
 from airbyte_cdk.sources.streams.http.error_handlers import HttpStatusErrorHandler
 from airbyte_cdk.sources.streams.http.error_handlers.default_error_mapping import (
@@ -190,6 +190,7 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
         credentials: Optional[List[RotatingCredential]] = None,
         credentials_error: Optional[str] = None,
         credentials_error_detail: Optional[str] = None,
+        deadline: Optional[float] = None,
     ) -> None:
         """`credentials` replaces `tokens`; see the class docstring.
 
@@ -251,6 +252,7 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
         self._max_wait_time = max_wait_time
         self._budget_reserve_fraction = budget_reserve_fraction
         self._budget_min_reserve = budget_min_reserve
+        self._deadline = deadline
 
         self._unavailable_status_codes = set(quota_status_unavailable_status_codes or [])
 
@@ -278,6 +280,7 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
                 authenticator=self._credentials[token],
                 use_cache=False,  # quota values change frequently; never reuse cached responses
                 error_handler=self._quota_status_error_handler(),
+                deadline=deadline,
             )
             for token in self._tokens
         }
@@ -540,6 +543,8 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
                     now = time.monotonic()
                     if exhaustion_deadline is None:
                         exhaustion_deadline = now + self._max_wait_time.total_seconds()
+                        if self._deadline is not None:
+                            exhaustion_deadline = min(exhaustion_deadline, self._deadline)
                     remaining_budget = exhaustion_deadline - now
                     min_time_to_wait = min(
                         (
@@ -579,6 +584,8 @@ class RateLimitedMultipleTokenAuthenticator(DeclarativeAuthenticator):
                         quota.name,
                     )
                     self._budget_logged = True
+                if self._deadline is not None and budget_delay >= remaining_time(self._deadline):
+                    raise deadline_exceeded()
                 time.sleep(budget_delay)
             return token
 

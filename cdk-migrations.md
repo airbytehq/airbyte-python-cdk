@@ -2,6 +2,44 @@
 
 ## Upgrading to the next minor release (unreleased)
 
+### The in-process Standard Tests build sources whose constructor requires `catalog`, `config` and `state`
+
+Previously the in-process Standard Tests (`SourceTestSuiteBase`, which `airbyte-cdk connector test` and the suite from `create_connector_test_suite()` use) called the connector class with no arguments. Python sources built on `YamlDeclarativeSource`, `FileBasedSource` or `ConcurrentSourceAdapter` require `catalog`, `config` and `state`, so every test failed with a `TypeError` before reaching the connector. `create_connector()` now passes the arguments the class or factory requires: `config` receives the scenario's config (an empty dict when the scenario has none, for example for `spec`), and `catalog` and `state` receive `None`, as the connector's `run.py` passes them when it launches without a catalog or state. A class or factory with an optional `config` also receives the scenario's config, when the scenario has one, since `run.py` passes `--config`. When the class or factory accepts `catalog`, `config` or `state`, required or optional, its `read` is done by a source built with the catalog, state and config file of the `read` command, as `run.py` builds it: a file-based source takes its stream schemas from the catalog it is built with, and a declarative Python source whose constructor takes an optional `config` evaluates that config in its components when it is built. A class that requires any other argument (a `FileBasedSource` used directly also needs `stream_reader` and `spec_class`) fails with a `TypeError` that names the argument.
+
+No action is needed for connectors whose constructor takes no required arguments. A connector that worked around the old behaviour by overriding `create_connector()` in its own test suite can drop the override once it pins this release, unless the source needs more than `catalog`, `config` and `state`. A source whose constructor requires other arguments keeps overriding `create_connector()`, or exports a factory function under the connector class name.
+
+A Python source built on `ConcurrentDeclarativeSource` (for example through `YamlDeclarativeSource`) reads only the state it is built with. For a suite that inherits `create_connector()`:
+
+- `test_read_from_future_state` runs when the class or factory accepts `state`, since the source that reads is built with the read's state. When it does not, the test still fails with a message saying the source is built without the read's state.
+- `test_basic_read` moves its cursor state hooks to the source that reads, so every cursor state check runs, the checkpoint check included (see "`test_basic_read` checks the cursor state of a declarative source" below).
+
+### The manifest server rejects requests when `AB_JWT_SIGNATURE_SECRET` is unset
+
+The manifest server's `/v1/manifest/*` routes used to accept every request when `AB_JWT_SIGNATURE_SECRET` was unset or blank. They now return `503`. Set `AB_JWT_SIGNATURE_SECRET` to the secret its callers sign tokens with, or, for local development only, set `AIRBYTE_MANIFEST_SERVER_ALLOW_UNAUTHENTICATED=true` to keep running without authentication. The secret is used exactly as set, including any surrounding whitespace.
+
+### `test_basic_read` checks the cursor state of a declarative source
+
+For a `ConcurrentDeclarativeSource` (manifest-only connectors and Python sources built on one), `test_basic_read` now checks the cursor state its read emits, without another read. The declarative factory builds the same cursor whatever sync mode the catalog configures, so the full-refresh read emits the state an incremental sync would. A config listed under `basic_read` fails when:
+
+- a record emitted after a state message lies below the point a sync resumed from that state would start at, and no copy of it (same primary key, cursor value at least as high) was emitted before the state message. A sync that fails after that state message would never read the record. This happens when records carry a cursor value past the end of the slice that returned them, for example when the API filters on another field than the cursor field, or when a record dated in the future moves the state past the end of the cursor. A record whose cursor value lies before the start of the slice that returned it is not flagged when a resumed sync requests that slice again, unless the stream sets `is_client_side_incremental`, which drops records by cursor value. For a `StateDelegatingStream`, each state message is resumed with the stream it selects: a state older than `api_retention_period` reruns `full_refresh_stream` from the start, so it flags nothing. When the records of a stream cannot be matched to the slices of the read, its checkpoints are not checked, and a `CursorStateWarning` says so;
+- the final state of a `ConcurrentCursor` stream has no cursor value, one the cursor cannot parse, or one behind its newest record, at the precision of the cursor's `datetime_format`;
+- the final per-partition state is malformed: `use_global_cursor` is not true although the manifest sets `global_substream_cursor`, a `states` entry has no partition or no cursor value, entries of the same parent stream use different partition keys, the global `state` has no cursor value, or `lookback_window` is not a whole number of seconds between 0 and the read's duration;
+- the final per-partition state has no `parent_state` for a parent read with `incremental_dependency: true`;
+- a partition of a `ListPartitionRouter` has no `states` entry;
+- the source cannot build its streams from its own final state (it raises, sends an HTTP request while building, or loads fewer partitions than the state holds).
+
+Records without a cursor value the cursor can parse are reported as a `CursorStateWarning`, which does not fail the test.
+
+To check more checkpoints, the suite lifts the per-partition state throttle during the read of a config whose cursor state it checks: it emits per-partition state at more partition closes than a sync does (all of the first 100, then fewer, at most 300 per stream), only for streams whose cursor has a `step`. A config that sets `validate_state_messages: false`, or that is not listed under `basic_read`, reads with the production throttle. `ConcurrentPerPartitionCursor` now reads the throttle interval from the class attribute `STATE_EMIT_INTERVAL_SECONDS` (600 seconds, as before).
+
+Streams without a `ConcurrentCursor` or `ConcurrentPerPartitionCursor` (no cursor, `FinalStateCursor`, custom or file-based cursors), sources that are not a `ConcurrentDeclarativeSource`, and the Docker read (`test_docker_image_build_and_read`) are not checked. A suite whose `read` runs on another instance of the source than the one `create_connector` returns gets every check except the checkpoint check; for a `ConcurrentCursor` stream with a `step`, a `CursorStateWarning` says so. A suite that inherits `create_connector` from `ConnectorTestSuiteBase` gets every check: when its `read` builds another source for the command, the hooks move to that source. Failure messages name streams, fields, partition keys and counts, never record or state values.
+
+Migration steps:
+
+- A config whose read fails these checks shows a cursor that loses or re-reads data in production. Fix the manifest: align the cursor field with the field the API filters on, add a `lookback_window`, or fix the partition router or parent stream.
+- To skip the checks for one config, set `validate_state_messages: false` (with a reason) in its `basic_read` entry of `acceptance-test-config.yml`. This also skips the per-stream state message check of 7.42.0.
+- To make the `CursorStateWarning` problems fail the test, run with `-W error::airbyte_cdk.test.standard_tests.CursorStateWarning`.
+
 ### The Docker read test checks its records, and reads the streams `test_basic_read` reads
 
 `test_docker_image_build_and_read`, the `read` inside the connector image, stays off by default: connector CI reads each connector in process, through `test_basic_read`, and the Docker read is meant for a connector whose in-process tests cannot run. Turn it on with `--read-from-streams=default`. Before this release, a Docker read that was turned on read only the connector's `suggestedStreams` when it declared them, did not check the records, and, in a Python connector image, could not write to its working directory.

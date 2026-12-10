@@ -2,11 +2,14 @@
 # Copyright (c) 2023 Airbyte, Inc., all rights reserved.
 #
 
-from typing import Optional, Union
+from typing import Any, Dict, Mapping, Optional, Union
 
 import requests
 
 from airbyte_cdk.sources.message import LogMessage
+
+_CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization"})
+_MASKED_HEADER_VALUE = "****"
 
 
 def format_http_message(
@@ -16,6 +19,8 @@ def format_http_message(
     stream_name: Optional[str],
     is_auxiliary: bool | None = None,
     type: Optional[str] = None,
+    *,
+    response_body: str | None = None,
 ) -> LogMessage:
     request_type: str = type if type else "HTTP"
     request = response.request
@@ -29,11 +34,11 @@ def format_http_message(
                 "body": {
                     "content": _normalize_body_string(request.body),
                 },
-                "headers": dict(request.headers),
+                "headers": mask_credential_headers(request.headers),
             },
             "response": {
                 "body": {
-                    "content": response.text,
+                    "content": response.text if response_body is None else response_body,
                 },
                 "headers": dict(response.headers),
                 "status_code": response.status_code,
@@ -53,3 +58,12 @@ def format_http_message(
 
 def _normalize_body_string(body_str: Optional[Union[str, bytes]]) -> Optional[str]:
     return body_str.decode() if isinstance(body_str, (bytes, bytearray)) else body_str
+
+
+def mask_credential_headers(headers: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    if headers is None:
+        return {}
+    return {
+        name: _MASKED_HEADER_VALUE if name.lower() in _CREDENTIAL_HEADERS else value
+        for name, value in headers.items()
+    }

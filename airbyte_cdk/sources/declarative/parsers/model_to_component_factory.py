@@ -503,6 +503,9 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     ValidateAdheresToSchema as ValidateAdheresToSchemaModel,
 )
+from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
+    ValidateRegex as ValidateRegexModel,
+)
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import ValueType
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     WaitTimeFromHeader as WaitTimeFromHeaderModel,
@@ -616,6 +619,10 @@ from airbyte_cdk.sources.declarative.retrievers.file_uploader import (
     LocalFileSystemFileWriter,
     NoopFileWriter,
 )
+from airbyte_cdk.sources.declarative.retrievers.file_uploader.default_file_uploader import (
+    BUILDER_MAX_FILE_SIZE_BYTES,
+    DEFAULT_MAX_FILE_SIZE_BYTES,
+)
 from airbyte_cdk.sources.declarative.retrievers.page_size_reducer import (
     PageSizeReduction,
     PageSizeResetPolicy,
@@ -681,6 +688,7 @@ from airbyte_cdk.sources.declarative.validators import (
     DpathValidator,
     PredicateValidator,
     ValidateAdheresToSchema,
+    ValidateRegex,
 )
 from airbyte_cdk.sources.http_logger import format_http_message
 from airbyte_cdk.sources.message import (
@@ -785,12 +793,14 @@ class ModelToComponentFactory:
         ] = None,
         custom_components_trusted: bool = True,
         rate_limited_credential_identities: Optional[Dict[str, bool]] = None,
+        builder_request_deadline: Optional[float] = None,
     ):
         self._init_mappings()
         self._custom_components_trusted = custom_components_trusted
         self._limit_pages_fetched_per_slice = limit_pages_fetched_per_slice
         self._limit_slices_fetched = limit_slices_fetched
         self._emit_connector_builder_messages = emit_connector_builder_messages
+        self._builder_request_deadline = builder_request_deadline
         self._disable_retries = disable_retries
         self._disable_cache = disable_cache
         self._message_repository = message_repository or InMemoryMessageRepository(
@@ -909,6 +919,7 @@ class ModelToComponentFactory:
             SpecModel: self.create_spec,
             SubstreamPartitionRouterModel: self.create_substream_partition_router,
             ValidateAdheresToSchemaModel: self.create_validate_adheres_to_schema,
+            ValidateRegexModel: self.create_validate_regex,
             WaitTimeFromHeaderModel: self.create_wait_time_from_header,
             WaitTimeFromResponseModel: self.create_wait_time_from_response,
             WaitUntilTimeFromHeaderModel: self.create_wait_until_time_from_header,
@@ -1083,6 +1094,10 @@ class ModelToComponentFactory:
         return ValidateAdheresToSchema(
             schema=base_schema,
         )
+
+    @staticmethod
+    def create_validate_regex(model: ValidateRegexModel, config: Config) -> ValidateRegex:
+        return ValidateRegex(pattern=model.pattern, error_message=model.error_message)
 
     @staticmethod
     def create_added_field_definition(
@@ -2044,8 +2059,6 @@ class ModelToComponentFactory:
             if split[0] == "source_declarative_manifest":
                 # During testing, the modules containing the custom components are not moved to source_declarative_manifest. In order to run the test, add the source folder to your PYTHONPATH or add it runtime using sys.path.append
                 try:
-                    import os
-
                     module_name_with_source_declarative_manifest = ".".join(split[1:-1])
                     module_ref = importlib.import_module(
                         module_name_with_source_declarative_manifest
@@ -3064,8 +3077,10 @@ class ModelToComponentFactory:
             connect_timeout_in_seconds=model.connect_timeout_in_seconds,
             read_timeout_in_seconds=model.read_timeout_in_seconds,
             use_tcp_keepalive=model.use_tcp_keepalive or False,
+            request_deadline=self._builder_request_deadline,
             decoder=decoder,
             stream_response=decoder.is_stream_response() if decoder else False,
+            restrict_redirects_to_same_origin=self._emit_connector_builder_messages,
         )
 
     @staticmethod
@@ -3944,9 +3959,13 @@ class ModelToComponentFactory:
             **kwargs,
         )
 
-    @staticmethod
     def create_legacy_session_token_authenticator(
-        model: LegacySessionTokenAuthenticatorModel, config: Config, *, url_base: str, **kwargs: Any
+        self,
+        model: LegacySessionTokenAuthenticatorModel,
+        config: Config,
+        *,
+        url_base: str,
+        **kwargs: Any,
     ) -> LegacySessionTokenAuthenticator:
         return LegacySessionTokenAuthenticator(
             api_url=url_base,
@@ -3959,6 +3978,7 @@ class ModelToComponentFactory:
             validate_session_url=model.validate_session_url,
             config=config,
             parameters=model.parameters or {},
+            request_deadline=self._builder_request_deadline,
         )
 
     def create_simple_retriever(
@@ -5392,6 +5412,7 @@ class ModelToComponentFactory:
             # same token quota counters
             rate_limited_authenticators=self._rate_limited_authenticators,
             rate_limited_credential_identities=self._rate_limited_credential_identities,
+            builder_request_deadline=self._builder_request_deadline,
         )
 
         return substream_factory.create_parent_stream_config(
@@ -5713,6 +5734,9 @@ class ModelToComponentFactory:
             **kwargs,
         )
         emit_connector_builder_messages = self._emit_connector_builder_messages
+        max_file_size_bytes = model.max_file_size_bytes or DEFAULT_MAX_FILE_SIZE_BYTES
+        if emit_connector_builder_messages:
+            max_file_size_bytes = min(max_file_size_bytes, BUILDER_MAX_FILE_SIZE_BYTES)
         file_uploader = DefaultFileUploader(
             requester=requester,
             download_target_extractor=download_target_extractor,
@@ -5722,6 +5746,9 @@ class ModelToComponentFactory:
             else LocalFileSystemFileWriter(),
             parameters=model.parameters or {},
             filename_extractor=model.filename_extractor if model.filename_extractor else None,
+            max_file_size_bytes=max_file_size_bytes,
+            allowed_extensions=model.allowed_extensions,
+            allowed_content_types=model.allowed_content_types,
         )
 
         return (
@@ -5963,6 +5990,7 @@ class ModelToComponentFactory:
             credentials=credentials,
             credentials_error=credentials_error,
             credentials_error_detail=credentials_error_detail,
+            deadline=self._builder_request_deadline,
         )
         self._rate_limited_authenticators[cache_key] = authenticator
         return authenticator
