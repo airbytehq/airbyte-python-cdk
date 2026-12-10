@@ -38,7 +38,7 @@ jobs:
 
       - name: Render template
         id: template
-        uses: chuhlomin/render-template@v1.4
+        uses: chuhlomin/render-template@v1.13
         with:
           template: .github/pr-welcome-internal.md
           vars: |
