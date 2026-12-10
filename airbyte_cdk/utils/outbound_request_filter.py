@@ -77,8 +77,8 @@ class OutboundProxyNotAllowedError(requests.exceptions.ProxyError):
     """Raised when the outbound request filter refuses a request configured to use a proxy."""
 
 
-def log_refused_destination(blocked: BlockedDestination) -> None:
-    """Log a single WARNING line via the `airbyte` logger when a request is refused."""
+def log_refused_outbound_request(blocked: BlockedDestination) -> None:
+    """Log a single WARNING line via the `airbyte` logger for refused addresses and hostnames."""
     parts = [
         f"Outbound request refused: {blocked.kind} {blocked.destination_class}",
         f"scheme {blocked.scheme}",

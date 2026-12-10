@@ -7,7 +7,6 @@ import io
 import json
 import logging
 import socket
-import threading
 from os import PathLike
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Union
@@ -21,6 +20,7 @@ from urllib3.util import connection
 
 from airbyte_cdk.destinations import Destination
 from airbyte_cdk.destinations import destination as destination_module
+from airbyte_cdk.logger import AirbyteLogFormatter
 from airbyte_cdk.models import (
     AirbyteCatalog,
     AirbyteConnectionStatus,
@@ -42,16 +42,33 @@ from airbyte_cdk.models import (
 from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
 from airbyte_cdk.utils.outbound_request_filter import (
     _reset_request_filter_policy_for_testing,
-    log_refused_destination,
+    log_refused_outbound_request,
 )
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 _ORIGINAL_SESSION_SEND = Session.send
 _ORIGINAL_CREATE_CONNECTION = connection.create_connection
+_FILTER_ENV_VARS = (
+    "DEPLOYMENT_MODE",
+    "AIRBYTE_EDITION",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "AIRBYTE_SSRF_DENY_HOSTS",
+    "AIRBYTE_SSRF_DENY_HOST_SUFFIXES",
+    "AIRBYTE_SSRF_DENY_CIDRS",
+)
 
 
 @pytest.fixture(autouse=True)
 def reset_process_filter(monkeypatch):
+    for var in _FILTER_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
     monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
     _reset_request_filter_policy_for_testing()
@@ -59,6 +76,7 @@ def reset_process_filter(monkeypatch):
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
     monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
     _reset_request_filter_policy_for_testing()
+    update_secrets([])
 
 
 @pytest.fixture(name="destination")
@@ -382,7 +400,7 @@ class TestRun:
 
 
 class _StubHttpDestination(Destination):
-    """Stub destination whose `check` issues `requests.get` without catching filter errors."""
+    """Stub destination whose `check` and `write` issue `requests.get` without catching filter errors."""
 
     def spec(self, logger: logging.Logger) -> ConnectorSpecification:
         return ConnectorSpecification(
@@ -406,34 +424,8 @@ class _StubHttpDestination(Destination):
         configured_catalog: ConfiguredAirbyteCatalog,
         input_messages: Iterable[AirbyteMessage],
     ) -> Iterable[AirbyteMessage]:
+        requests.get(config["url"], timeout=1)
         yield from ()
-
-
-def _start_local_tcp_listener() -> tuple[
-    socket.socket, int, list[tuple[str, int]], threading.Event
-]:
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.bind(("127.0.0.1", 0))
-    server.listen(5)
-    server.settimeout(0.05)
-    port = server.getsockname()[1]
-    accepted: list[tuple[str, int]] = []
-    stop_event = threading.Event()
-
-    def _accept_loop() -> None:
-        while not stop_event.is_set():
-            try:
-                conn, addr = server.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            accepted.append(addr)
-            conn.close()
-
-    thread = threading.Thread(target=_accept_loop, daemon=True)
-    thread.start()
-    return server, port, accepted, stop_event
 
 
 def _dummy_catalog_file(tmp_path: Path) -> Path:
@@ -455,17 +447,27 @@ def _dummy_catalog_file(tmp_path: Path) -> Path:
     return catalog_path
 
 
+def _addrinfo(ip: str, port: int = 443) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+    return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port))]
+
+
 class TestOutboundRequestFilter:
+    @pytest.mark.parametrize(
+        ("env_var", "env_val"),
+        [("DEPLOYMENT_MODE", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
+    )
     @pytest.mark.parametrize("command", ["spec", "check", "write"])
     def test_cloud_installs_filter_for_every_command(
         self,
+        env_var: str,
+        env_val: str,
         command: str,
         mocker,
         destination: Destination,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv(env_var, env_val)
         spy = mocker.spy(destination_module, "init_internal_request_filter")
         mocker.patch.object(
             destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
@@ -493,7 +495,7 @@ class TestOutboundRequestFilter:
         list(destination.run_cmd(parsed_args))
 
         spy.assert_called_once()
-        assert spy.call_args.kwargs["deny_observer"] is log_refused_destination
+        assert spy.call_args.kwargs["deny_observer"] is log_refused_outbound_request
 
     @pytest.mark.parametrize("command", ["spec", "check", "write"])
     def test_non_cloud_does_not_install_filter(
@@ -504,7 +506,6 @@ class TestOutboundRequestFilter:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.delenv("DEPLOYMENT_MODE", raising=False)
         spy = mocker.spy(destination_module, "init_internal_request_filter")
         mocker.patch.object(
             destination, "spec", return_value=ConnectorSpecification(connectionSpecification={})
@@ -533,72 +534,126 @@ class TestOutboundRequestFilter:
 
         spy.assert_not_called()
 
-    def test_cloud_check_refuses_loopback_metadata_and_http_before_connecting(
+    @pytest.mark.parametrize(
+        ("env_var", "env_val"),
+        [("DEPLOYMENT_MODE", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
+    )
+    def test_cloud_check_refuses_loopback_address_before_connecting(
+        self,
+        env_var: str,
+        env_val: str,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv(env_var, env_val)
+        dial = mocker.patch.object(connection, "create_connection")
+        dest = _StubHttpDestination()
+        config_path = tmp_path / "loopback.json"
+        write_file(config_path, {"url": "https://127.0.0.1/"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        assert messages[0].trace is not None
+        assert messages[0].trace.error is not None
+        assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        dial.assert_not_called()
+
+    def test_cloud_check_refuses_metadata_address_before_connecting(
         self,
         mocker,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=_addrinfo("169.254.169.254"),
+        )
+        dial = mocker.patch.object(connection, "create_connection")
         dest = _StubHttpDestination()
-        server, port, accepted, stop_event = _start_local_tcp_listener()
-        try:
-            # 1) https://127.0.0.1:<port>/ against a real local listener
-            config_path = tmp_path / "loopback.json"
-            write_file(config_path, {"url": f"https://127.0.0.1:{port}/"})
+        config_path = tmp_path / "metadata.json"
+        write_file(config_path, {"url": "https://metadata.example/"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        assert messages[0].trace is not None
+        assert messages[0].trace.error is not None
+        assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        dial.assert_not_called()
+
+    def test_cloud_check_refuses_http_on_public_host_before_connecting(
+        self,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=_addrinfo("8.8.8.8", 80),
+        )
+        dial = mocker.patch.object(connection, "create_connection")
+        dest = _StubHttpDestination()
+        config_path = tmp_path / "http.json"
+        write_file(config_path, {"url": "http://target.example/"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        assert messages[0].trace is not None
+        assert messages[0].trace.error is not None
+        assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert messages[0].trace.error.message.startswith("Invalid Protocol Scheme")
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        assert messages[1].connectionStatus.message is not None
+        assert messages[1].connectionStatus.message.startswith("Invalid Protocol Scheme")
+        dial.assert_not_called()
+
+    def test_cloud_check_applies_deny_list_policy_and_logs_warning(
+        self,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOSTS", "denied.example")
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=_addrinfo("8.8.8.8"),
+        )
+        dial = mocker.patch.object(connection, "create_connection")
+        dest = _StubHttpDestination()
+        config_path = tmp_path / "denied.json"
+        write_file(config_path, {"url": "https://denied.example/"})
+
+        with caplog.at_level(logging.WARNING, logger="airbyte"):
             messages = list(
                 dest.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
             )
-            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
-            assert messages[0].trace is not None
-            assert messages[0].trace.error is not None
-            assert messages[0].trace.error.failure_type == FailureType.config_error
-            assert messages[1].connectionStatus is not None
-            assert messages[1].connectionStatus.status == Status.FAILED
-            assert accepted == []
 
-            # 2) Hostname resolving to 169.254.169.254
-            mocker.patch(
-                "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
-                return_value=[
-                    (
-                        socket.AF_INET,
-                        socket.SOCK_STREAM,
-                        socket.IPPROTO_TCP,
-                        "",
-                        ("169.254.169.254", 443),
-                    )
-                ],
-            )
-            metadata_config_path = tmp_path / "metadata.json"
-            write_file(metadata_config_path, {"url": "https://metadata.example/"})
-            messages = list(
-                dest.run_cmd(argparse.Namespace(command="check", config=str(metadata_config_path)))
-            )
-            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
-            assert messages[0].trace is not None
-            assert messages[0].trace.error is not None
-            assert messages[0].trace.error.failure_type == FailureType.config_error
-            assert messages[1].connectionStatus is not None
-            assert messages[1].connectionStatus.status == Status.FAILED
-            assert accepted == []
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        assert messages[0].trace is not None
+        assert messages[0].trace.error is not None
+        assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        dial.assert_not_called()
 
-            # 3) Plain http:// URL
-            http_config_path = tmp_path / "http.json"
-            write_file(http_config_path, {"url": f"http://127.0.0.1:{port}/"})
-            messages = list(
-                dest.run_cmd(argparse.Namespace(command="check", config=str(http_config_path)))
-            )
-            assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
-            assert messages[0].trace is not None
-            assert messages[0].trace.error is not None
-            assert messages[0].trace.error.failure_type == FailureType.config_error
-            assert messages[1].connectionStatus is not None
-            assert messages[1].connectionStatus.status == Status.FAILED
-            assert accepted == []
-        finally:
-            stop_event.set()
-            server.close()
+        warning_messages = [
+            record.getMessage() for record in caplog.records if record.levelno == logging.WARNING
+        ]
+        assert warning_messages == [
+            "Outbound request refused: hostname other_policy, scheme https, port 443, rule denied.example"
+        ]
 
     def test_run_check_reraises_non_config_traced_exception(
         self,
@@ -627,7 +682,68 @@ class TestOutboundRequestFilter:
         with pytest.raises(AirbyteTracedException):
             next(iter(gen))
 
-    def test_refusal_logs_single_warning_without_config_secrets(
+    def test_run_check_masks_secrets_in_invalid_schema_trace_and_status(
+        self,
+        mocker,
+        tmp_path: Path,
+    ) -> None:
+        dest = _StubHttpDestination()
+        mocker.patch.object(
+            dest,
+            "check",
+            side_effect=lambda _logger, cfg: requests.get(
+                f"ftp://files.example/upload?key={cfg['api_key']}", timeout=1
+            ),
+        )
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {"url": "https://files.example/", "api_key": "abcd1234"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        trace_error = messages[0].trace.error
+        assert trace_error is not None
+        assert trace_error.failure_type == FailureType.config_error
+        assert "No connection adapters" in trace_error.message
+        assert "abcd1234" not in trace_error.message
+        assert "abcd1234" not in (trace_error.internal_message or "")
+        assert "abcd1234" not in (trace_error.stack_trace or "")
+        assert messages[1].connectionStatus is not None
+        assert messages[1].connectionStatus.status == Status.FAILED
+        assert "No connection adapters" in (messages[1].connectionStatus.message or "")
+        assert "abcd1234" not in (messages[1].connectionStatus.message or "")
+
+    def test_run_check_masks_secrets_in_traced_exception_trace(
+        self,
+        mocker,
+        tmp_path: Path,
+    ) -> None:
+        dest = _StubHttpDestination()
+        mocker.patch.object(
+            dest,
+            "check",
+            side_effect=lambda _logger, cfg: (_ for _ in ()).throw(
+                AirbyteTracedException(
+                    message=f"bad credentials: {cfg['api_key']}",
+                    internal_message=f"detail: {cfg['api_key']}",
+                    failure_type=FailureType.config_error,
+                )
+            ),
+        )
+        config_path = tmp_path / "config.json"
+        write_file(config_path, {"url": "https://target.example/", "api_key": "abcd1234"})
+
+        messages = list(dest.run_cmd(argparse.Namespace(command="check", config=str(config_path))))
+
+        assert [m.type for m in messages] == [Type.TRACE, Type.CONNECTION_STATUS]
+        trace_error = messages[0].trace.error
+        assert trace_error is not None
+        assert trace_error.failure_type == FailureType.config_error
+        assert "abcd1234" not in trace_error.message
+        assert "abcd1234" not in (trace_error.internal_message or "")
+        assert "abcd1234" not in (messages[1].connectionStatus.message or "")
+
+    def test_refusal_warning_masks_registered_secret_when_formatted(
         self,
         mocker,
         tmp_path: Path,
@@ -635,27 +751,29 @@ class TestOutboundRequestFilter:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOSTS", "abcd1234.example")
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=_addrinfo("8.8.8.8"),
+        )
         dest = _StubHttpDestination()
         config_path = tmp_path / "config.json"
-        write_file(config_path, {"url": "https://127.0.0.1/", "api_key": "abcd1234"})
+        write_file(config_path, {"url": "https://abcd1234.example/", "api_key": "abcd1234"})
 
-        try:
-            with caplog.at_level(logging.WARNING, logger="airbyte"):
-                messages = list(
-                    dest.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
-                )
-        finally:
-            update_secrets([])
+        with caplog.at_level(logging.WARNING, logger="airbyte"):
+            messages = list(
+                dest.run_cmd(argparse.Namespace(command="check", config=str(config_path)))
+            )
 
         assert messages[-1].connectionStatus is not None
         assert messages[-1].connectionStatus.status == Status.FAILED
 
         warning_records = [record for record in caplog.records if record.levelno == logging.WARNING]
         assert len(warning_records) == 1
-        warning_text = warning_records[0].getMessage()
-        assert "Outbound request refused:" in warning_text
-        assert "127.0.0.1" in warning_text
-        assert "abcd1234" not in warning_text
+        formatted = AirbyteLogFormatter("%(message)s").format(warning_records[0])
+        assert "Outbound request refused:" in formatted
+        assert "rule ****.example" in formatted
+        assert "abcd1234" not in formatted
 
     def test_cloud_check_refuses_configured_proxy_as_config_error(
         self,
@@ -667,15 +785,7 @@ class TestOutboundRequestFilter:
         monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example:8443")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
-            return_value=[
-                (
-                    socket.AF_INET,
-                    socket.SOCK_STREAM,
-                    socket.IPPROTO_TCP,
-                    "",
-                    ("8.8.8.8", 443),
-                )
-            ],
+            return_value=_addrinfo("8.8.8.8"),
         )
         dial = mocker.patch.object(connection, "create_connection")
         dest = _StubHttpDestination()
@@ -688,8 +798,53 @@ class TestOutboundRequestFilter:
         assert messages[0].trace is not None
         assert messages[0].trace.error is not None
         assert messages[0].trace.error.failure_type == FailureType.config_error
+        assert "direct connection" in messages[0].trace.error.message
         assert messages[1].connectionStatus is not None
         assert messages[1].connectionStatus.status == Status.FAILED
+        assert "direct connection" in (messages[1].connectionStatus.message or "")
+        dial.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("url", "proxy"),
+        [
+            ("http://target.example/", None),
+            ("https://target.example/", "https://proxy.example:8443"),
+        ],
+    )
+    def test_cloud_write_refuses_http_and_proxy_as_config_error(
+        self,
+        url: str,
+        proxy: str | None,
+        mocker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        if proxy is not None:
+            monkeypatch.setenv("HTTPS_PROXY", proxy)
+        mocker.patch(
+            "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+            return_value=_addrinfo("8.8.8.8"),
+        )
+        dial = mocker.patch.object(connection, "create_connection")
+        dest = _StubHttpDestination()
+        config_path = tmp_path / "write_config.json"
+        write_file(config_path, {"url": url})
+        catalog_path = _dummy_catalog_file(tmp_path)
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b""), encoding="utf-8"))
+
+        with pytest.raises(AirbyteTracedException) as exc_info:
+            list(
+                dest.run_cmd(
+                    argparse.Namespace(
+                        command="write",
+                        config=str(config_path),
+                        catalog=str(catalog_path),
+                    )
+                )
+            )
+
+        assert exc_info.value.failure_type == FailureType.config_error
         dial.assert_not_called()
 
     def test_run_check_preserves_unrelated_proxy_error(

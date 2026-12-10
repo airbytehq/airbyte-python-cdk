@@ -29,7 +29,7 @@ from airbyte_cdk.utils.outbound_request_filter import (
     OutboundProxyNotAllowedError,
     cloud_outbound_request_policy,
     init_internal_request_filter,
-    log_refused_destination,
+    log_refused_outbound_request,
 )
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
@@ -149,7 +149,7 @@ class Destination(Connector, ABC):
         if is_cloud_environment():
             init_internal_request_filter(
                 cloud_outbound_request_policy(),
-                deny_observer=log_refused_destination,
+                deny_observer=log_refused_outbound_request,
             )
 
         cmd = parsed_args.command
@@ -179,11 +179,18 @@ class Destination(Connector, ABC):
         elif cmd == "write":
             # Wrap in UTF-8 to override any other input encodings
             wrapped_stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
-            yield from self._run_write(
-                config=config,
-                configured_catalog_path=parsed_args.catalog,
-                input_stream=wrapped_stdin,
-            )
+            try:
+                yield from self._run_write(
+                    config=config,
+                    configured_catalog_path=parsed_args.catalog,
+                    input_stream=wrapped_stdin,
+                )
+            except (requests.exceptions.InvalidSchema, OutboundProxyNotAllowedError) as exc:
+                raise AirbyteTracedException.from_exception(
+                    exc,
+                    failure_type=FailureType.config_error,
+                    message=str(exc),
+                ) from exc
 
     def run(self, args: List[str]) -> None:
         init_uncaught_exception_handler(logger)

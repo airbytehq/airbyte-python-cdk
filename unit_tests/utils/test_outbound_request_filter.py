@@ -14,6 +14,7 @@ from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
 from airbyte_cdk.utils.outbound_request_filter import (
     BlockedDestination,
     DestinationClass,
+    OutboundProxyNotAllowedError,
     OutboundRequestPolicy,
     _normalize_hostname,
     _reset_request_filter_policy_for_testing,
@@ -21,7 +22,7 @@ from airbyte_cdk.utils.outbound_request_filter import (
     _validate_prepared_request,
     cloud_outbound_request_policy,
     init_internal_request_filter,
-    log_refused_destination,
+    log_refused_outbound_request,
 )
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
@@ -522,7 +523,8 @@ def test_proxy_routes_are_rejected_before_connecting(mocker):
     dial = mocker.patch.object(connection, "create_connection")
     init_internal_request_filter()
 
-    with Session() as session, pytest.raises(ProxyError):
+    assert issubclass(OutboundProxyNotAllowedError, ProxyError)
+    with Session() as session, pytest.raises(OutboundProxyNotAllowedError):
         session.trust_env = False
         session.get("https://target.example/", proxies={"https": "https://proxy.example:8443"})
 
@@ -539,13 +541,13 @@ def test_filter_installation_is_idempotent(mocker):
     underlying_send.assert_called_once()
 
 
-def test_log_refused_destination_formats_address_and_rule_and_masks_secrets(
+def test_log_refused_outbound_request_formats_address_and_rule_and_masks_secrets(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     update_secrets(["secret-host.example"])
     try:
         with caplog.at_level(logging.WARNING, logger="airbyte"):
-            log_refused_destination(
+            log_refused_outbound_request(
                 BlockedDestination(
                     kind="address",
                     destination_class="metadata_or_link_local",
@@ -554,7 +556,7 @@ def test_log_refused_destination_formats_address_and_rule_and_masks_secrets(
                     blocked_address="169.254.169.254",
                 )
             )
-            log_refused_destination(
+            log_refused_outbound_request(
                 BlockedDestination(
                     kind="hostname",
                     destination_class="other_policy",

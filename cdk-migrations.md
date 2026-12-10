@@ -4,11 +4,13 @@
 
 ### Destinations apply the outbound request policy on Cloud
 
-On Cloud (`DEPLOYMENT_MODE=CLOUD`), `Destination.run_cmd` now installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, matching `AirbyteEntrypoint` for sources:
+When `is_cloud_environment()` is true (`DEPLOYMENT_MODE` or `AIRBYTE_EDITION` is `cloud`), `Destination.run_cmd` installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, as `AirbyteEntrypoint` does for sources:
 
-- Destinations refuse `requests` traffic to non-public IP addresses, plain `http://` URLs, and configured proxies, logging a `WARNING` on each refused address or hostname.
-- A refused address or protocol during `check` now emits a `TRACE` with `FailureType.config_error` and a `FAILED` `CONNECTION_STATUS` instead of crashing the process.
-- HTTP clients other than `requests` are not covered by this filter.
+- `requests` calls to plain `http://` URLs (`InvalidSchema`), through a proxy (`OutboundProxyNotAllowedError`, a `ProxyError` subclass), or to addresses that are not globally routable (`AirbyteTracedException` with `config_error`) are refused before a connection is opened. Each refused address or hostname is logged as one `WARNING`.
+- A hostname that does not resolve raises `requests.exceptions.InvalidURL`, which is not a `ConnectionError`, and the lookup runs on every request. Retry on `RequestException` rather than `ConnectionError`.
+- HTTP clients other than `requests` are not covered.
+
+On every deployment, `check` reports failures the way sources do: a `config_error` traced exception, an `InvalidSchema`, or an `OutboundProxyNotAllowedError` that escapes `check` yields a `TRACE` and a `FAILED` `CONNECTION_STATUS` and exits 0, and other traced errors yield a `TRACE` before failing. A `check` that catches `Exception` itself keeps its own `FAILED` message. During `write`, an escaping `InvalidSchema` or `OutboundProxyNotAllowedError` is raised as an `AirbyteTracedException` with `FailureType.config_error`. `Destination._run_check` now yields its messages, so an override must return an iterable.
 
 ### The in-process Standard Tests build sources whose constructor requires `catalog`, `config` and `state`
 
