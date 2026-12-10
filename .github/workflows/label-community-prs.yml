@@ -50,7 +50,7 @@ jobs:
           gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '
             .[]
             | select(.head.repo.fork == true)
-            | select(any(.labels[]; .name == "community") | not)
+            | select(any(.labels[]; (.name | ascii_downcase) == "community") | not)
             | [.number, .user.login, .head.repo.full_name, .head.ref] | @tsv' \
             | tee "$PRS_FILE"
           echo "file=$PRS_FILE" | tee -a "$GITHUB_OUTPUT"
