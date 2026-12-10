@@ -1,14 +1,11 @@
-name: Slack PR Daily Digest
-
-# Posts one weekday summary instead of a Slack message per PR, in two sections:
-# - Needs review: opened as non-draft, or marked ready, inside the window, and
-#   still open, non-draft and not approved when the digest runs.
-# - Approved or merged: PRs from the first set that are now approved, plus PRs
-#   merged inside the window.
-# Monday's window starts Friday 08:00 PT so weekend PRs are kept.
+# Posts one weekday digest of this repo's pull requests to Slack: PRs that still need review
+# (mentioning the review group) and PRs approved or merged since the last digest.
 #
-# Contributor-controlled text (titles, author logins) is escaped before it
-# reaches Slack, so a crafted title cannot inject markup such as <!channel>.
+# - Runs only from `main`, on the schedule or by hand. No pull request code is checked out or run.
+# - PR titles and author logins are cleaned and escaped before they reach Slack.
+# - The Slack webhook is a secret of the `Slack PR Digest` environment, which only `main` can use.
+
+name: Slack PR Daily Digest
 
 on:
   schedule:
@@ -25,21 +22,26 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+
+cache-mode: none
 
 concurrency:
   group: slack-pr-daily-digest
   cancel-in-progress: false
 
 env:
-  # Destination channel for the digest.
-  SLACK_CHANNEL_ID: C0BHDAPNPCY
-  # Slack user group mentioned when the digest lists at least one PR.
+  # Slack user group mentioned when at least one PR needs review.
   SLACK_GROUP_ID: S077U1TH43D
 
 jobs:
   post-digest:
     name: Post PR Daily Digest
+    # A manual run from another branch would use that branch's copy of this file.
+    if: github.ref == 'refs/heads/main'
+    environment: Slack PR Digest
+    permissions:
+      contents: read # read repository metadata for the search
+      pull-requests: read # search open and merged pull requests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -96,6 +98,9 @@ jobs:
           # Marking a PR ready bumps its `updatedAt`, so `updated:>=` is a superset
           # of the open PRs we want; the jq filter then keeps only those whose
           # ready time (last ready-for-review event, else creation) is in the window.
+          # Needs review: still open, non-draft and not approved when the digest runs.
+          # Approved or merged: PRs from that set that are now approved, plus PRs merged
+          # inside the window. Monday's window starts Friday 08:00 PT.
           gh api graphql \
             -f readyQuery="repo:${GITHUB_REPOSITORY} is:pr is:open draft:false updated:>=${START_ISO}" \
             -f mergedQuery="repo:${GITHUB_REPOSITORY} is:pr is:merged merged:>=${START_ISO}" \
@@ -128,18 +133,21 @@ jobs:
           set -euo pipefail
           # Plain mrkdwn `text` rather than blocks, so a long Monday list cannot
           # hit Slack's 3,000-character section-block limit.
+          # Titles and logins come from contributors: `clean` drops control and invisible characters
+          # and caps the length, `esc` escapes `&`, `<` and `>` so no mention or link can form.
+          # Never add `link_names` or `parse: full`: a plain `@here` in a title would then notify.
           jq \
-            --arg channel "$SLACK_CHANNEL_ID" \
             --arg group_id "$SLACK_GROUP_ID" \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg window_phrase "$WINDOW_PHRASE" \
             --arg run_at "$RUN_AT" \
             '
+            def clean: gsub("[\\p{Cc}\\p{Cf}]+"; " ") | if length > 150 then .[0:150] + "…" else . end;
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             def count_label: "\(length) \(if length == 1 then "PR" else "PRs" end)";
             def line:
-              "• :\(.emoji): <\(.url)|#\(.number)> \(.title | esc)"
-              + " — by <\(.author.url)|\(.author.login | esc)>"
+              "• :\(.emoji): <\(.url)|#\(.number)> \(.title | clean | esc)"
+              + " — by <\(.author.url // "https://github.com/ghost")|\(.author.login // "ghost" | esc)>"
               + (if .isCrossRepository then " :globe_with_meridians: community fork" else "" end)
               + "  ·  `+\(.additions)` `-\(.deletions)` across \(.changedFiles) file(s)";
             def needs_review_section:
@@ -157,7 +165,6 @@ jobs:
                 + (map(line) | join("\n"))
               end;
             {
-              channel: $channel,
               unfurl_links: false,
               unfurl_media: false,
               text: (
@@ -174,17 +181,20 @@ jobs:
         env:
           PAYLOAD_FILE: ${{ steps.payload.outputs.file }}
         run: |
+          # HTML-escaped inside <pre>, so a title cannot add Markdown to the summary page.
           {
-            echo '```text'
-            jq -r .text "$PAYLOAD_FILE"
-            echo '```'
+            echo '<pre>'
+            jq -r '.text | @html' "$PAYLOAD_FILE"
+            echo '</pre>'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post digest to Slack channel
         if: inputs.dry-run != true
         uses: slackapi/slack-github-action@v4.0.0
         with:
-          method: chat.postMessage
-          token: ${{ secrets.SLACK_BOT_TOKEN_AIRBYTE_TEAM }}
+          # The webhook posts to one channel only. Leave `payload-templated` off: it would fill in
+          # `{{ env.* }}` written in a PR title.
+          webhook: ${{ secrets.SLACK_WEBHOOK_CDK_PR_DIGEST }}
+          webhook-type: incoming-webhook
           payload-file-path: ${{ steps.payload.outputs.file }}
           errors: true
