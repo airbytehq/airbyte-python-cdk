@@ -341,7 +341,8 @@ class DefaultFileBasedStream(AbstractFileBasedStream, IncrementalMixin):
         try:
             loop = asyncio.get_event_loop()
         except RuntimeError:
-            # Python 3.14 no longer creates an event loop here when the thread has none.
+            # This thread has no event loop. Python 3.14 never creates one here; older versions
+            # only do so on the main thread, and not after `asyncio.run()`.
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
         schema = loop.run_until_complete(self._infer_schema(files))

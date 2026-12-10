@@ -738,8 +738,9 @@ def test_per_partition_cursor_within_limit(caplog):
     records_by_slice = {slice_key(records[0].associated_slice): records for records in records_list}
 
     def read_pages(_records_generator_fn, stream_slice):
-        # Answer by slice, not in call order: the slices are read concurrently.
-        return records_by_slice[slice_key(stream_slice)]
+        # Answer by slice, not in call order: the slices are read concurrently. Each slice is
+        # answered once, so a second read of the same slice fails.
+        return records_by_slice.pop(slice_key(stream_slice))
 
     # Use caplog to capture logs
     with caplog.at_level(logging.WARNING, logger="airbyte"):

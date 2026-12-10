@@ -4028,15 +4028,15 @@ def test_read_concurrent_declarative_source(
     def call_key(stream_slice, next_page_token=None):
         return json.dumps([dict(stream_slice), next_page_token], sort_keys=True)
 
-    def record_key(record):
-        return json.dumps(record, sort_keys=True)
+    def partition_of(record):
+        return record.get("partition", 0)
 
-    # Partitions are read concurrently, so answer each call by its arguments (not in call order)
-    # and compare records and calls without relying on their order.
+    # Partitions are read concurrently, so answer each call by its arguments (not in call order).
+    # Each page is handed out once, so an unexpected repeat of a call fails instead of looping.
     page_by_call = {call_key(*expected.args): page for expected, page in zip(expected_calls, pages)}
 
     def fetch_next_page(stream_slice, next_page_token=None):
-        return page_by_call[call_key(stream_slice, next_page_token)]
+        return page_by_call.pop(call_key(stream_slice, next_page_token))
 
     with patch.object(
         SimpleRetriever, "_fetch_next_page", side_effect=fetch_next_page
@@ -4044,9 +4044,11 @@ def test_read_concurrent_declarative_source(
         output_data = [
             message.record.data for message in _run_read(manifest, _stream_name) if message.record
         ]
-        assert sorted(output_data, key=record_key) == sorted(expected_records, key=record_key)
+        # Only the order of the partitions is free: the records of one partition stay in order.
+        assert sorted(output_data, key=partition_of) == sorted(expected_records, key=partition_of)
         mock_retriever.assert_has_calls(expected_calls, any_order=True)
-        assert mock_retriever.call_count == len(expected_calls)
+        # The list of calls, unlike `call_count`, is updated atomically across threads.
+        assert len(mock_retriever.call_args_list) == len(expected_calls)
 
 
 def test_only_parent_streams_use_cache():
