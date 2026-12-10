@@ -461,6 +461,8 @@ class ConcurrentPerPartitionCursor(Cursor):
           This ensures robustness in case of upstream data delays or reordering. If not specified, it defaults to 0.
 
         - **Per-Partition State**: If `states` is present, each partition's cursor state is initialized separately.
+          A cursor created with `use_global_cursor=True` ignores those entries and stays global; a saved
+          `use_global_cursor: true` also switches a per-partition cursor to global.
 
         - **Parent State**: (if available) Used to initialize partition routers based on parent streams.
 
@@ -500,7 +502,13 @@ class ConcurrentPerPartitionCursor(Cursor):
             self._set_global_state(stream_state)
 
         else:
-            self._use_global_cursor = stream_state.get("use_global_cursor", False)
+            # A cursor built global (GroupingPartitionRouter or `global_substream_cursor`) stays global, so state saved
+            # per-partition before the manifest asked for a global cursor, or by the legacy global cursor without the
+            # flag, moves to it. Partitions without a saved entry resume from the global cursor minus
+            # `lookback_window`, which is safe because it only advances after a sync that read every partition.
+            self._use_global_cursor = self._use_global_cursor or stream_state.get(
+                "use_global_cursor", False
+            )
 
             self._lookback_window = int(stream_state.get("lookback_window", 0))
 
