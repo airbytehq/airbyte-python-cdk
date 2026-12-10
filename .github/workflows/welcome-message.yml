@@ -1,13 +1,10 @@
-name: Community PR Welcome Message
+# Posts a welcome comment on new pull requests, from `.github/pr-welcome-community.md` for forks
+# and `.github/pr-welcome-internal.md` otherwise.
+#
+# - `chuhlomin/render-template` runs a Docker image that `actions.lock` does not pin: keep the job
+#   token out of the checkout.
 
-# This workflow automatically adds a welcome message to PRs from community contributors (forks)
-# It includes CDK usage instructions and other helpful resources for testing changes
-#
-# MANUAL TESTING INSTRUCTIONS:
-# To manually test this workflow, temporarily uncomment the "synchronize" event type as a workflow trigger.
-# Then the workflow will run for all new commits.
-#
-# Before merging, remember to again comment-out the "synchronize" clause and uncomment the `if:` condition.
+name: Community PR Welcome Message
 
 on:
   pull_request:
@@ -16,6 +13,11 @@ on:
       - reopened
       # Toggle this line, uncommenting for testing:
       # - synchronize
+
+permissions:
+  contents: read
+
+cache-mode: none
 
 jobs:
   welcome-contributor:
@@ -28,6 +30,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Render template
         id: template
