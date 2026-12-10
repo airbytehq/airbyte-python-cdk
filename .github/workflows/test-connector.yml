@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360 # 6 hours
     environment: Connector Testing
+    # This job signs in to Google Cloud: it must not reuse files that another run saved, and
+    # nothing it runs may save files for other runs.
+    cache-mode: none
     permissions:
       contents: read
       id-token: write
@@ -49,6 +52,8 @@ jobs:
 
       - name: Set up `uv`
         uses: astral-sh/setup-uv@v6.1.0
+        with:
+          enable-cache: false
 
       - name: Set up `poe`
         run: |

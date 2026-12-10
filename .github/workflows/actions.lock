@@ -35,7 +35,6 @@ workflows:
         - 'snok/install-poetry@v1.4.2'
     '.github/workflows/pdoc_publish.yml':
         - 'actions/checkout@v4.4.0'
-        - 'actions/configure-pages@v5.0.0'
         - 'actions/deploy-pages@v4.0.5'
         - 'actions/setup-python@v5.6.0'
         - 'actions/upload-pages-artifact@v3.0.1'
@@ -66,7 +65,6 @@ workflows:
         - 'mtkennerly/dunamai-action@v1.3.0'
         - 'pypa/gh-action-pypi-publish@v1.12.4'
         - 'slackapi/slack-github-action@v3.0.3'
-        - 'svenstaro/upload-release-action@2.11.5'
     '.github/workflows/pytest_fast.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/setup-python@v5.6.0'
@@ -148,11 +146,6 @@ dependencies:
         commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/configure-pages@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-983d7736d9b0ae728b81ab479565c72886d7745b'
-        owner_id: 44036562
-        repo_id: 513659658
     'actions/create-github-app-token@v2.2.2':
         ref: 'v2.2.2'
         commit: 'sha1-fee1f7d63c2ff003460e3d139729b119787bc349'
@@ -378,11 +371,6 @@ dependencies:
         commit: 'sha1-b863ae1933cb653a53c021fe36dbb774e1fb9403'
         owner_id: 1080923
         repo_id: 191163758
-    'svenstaro/upload-release-action@2.11.5':
-        ref: '2.11.5'
-        commit: 'sha1-29e53e917877a24fad85510ded594ab3c9ca12de'
-        owner_id: 1664
-        repo_id: 203697873
     'the-actions-org/workflow-dispatch@v4.0.0':
         ref: 'v4.0.0'
         commit: 'sha1-3133c5d135c7dbe4be4f9793872b6ef331b53bc7'
