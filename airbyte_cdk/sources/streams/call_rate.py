@@ -755,8 +755,12 @@ def split_timeout_within_deadline(
     return connect, min(read_timeout, read) if read_timeout is not None else read
 
 
-def deadline_exceeded() -> AirbyteTracedException:
-    return AirbyteTracedException(
+class DeadlineExceeded(AirbyteTracedException):
+    """The operation's request deadline passed. Its own type, so wrappers can let it through unchanged."""
+
+
+def deadline_exceeded() -> DeadlineExceeded:
+    return DeadlineExceeded(
         message="The connector operation ran out of time. Try again or reduce the amount of data requested.",
         failure_type=FailureType.transient_error,
     )
