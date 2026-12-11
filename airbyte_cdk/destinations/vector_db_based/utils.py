@@ -3,18 +3,17 @@
 #
 
 import itertools
-import traceback
 from typing import Any, Iterable, Iterator, Tuple, Union
 
 from airbyte_cdk.models import AirbyteRecordMessage, AirbyteStream
+from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+    BODY_EXCERPT_MAX_CHARS,
+    bounded_text,
+)
 
 
 def format_exception(exception: Exception) -> str:
-    return (
-        str(exception)
-        + "\n"
-        + "".join(traceback.TracebackException.from_exception(exception).format())
-    )
+    return bounded_text(str(exception), BODY_EXCERPT_MAX_CHARS)
 
 
 def create_chunks(iterable: Iterable[Any], batch_size: int) -> Iterator[Tuple[Any, ...]]:

@@ -47,6 +47,10 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     JsonErrorMessageParser,
     ResponseAction,
 )
+from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+    body_excerpt,
+    message_detail,
+)
 from airbyte_cdk.sources.streams.http.exceptions import (
     BaseBackoffException,
     DefaultBackoffException,
@@ -77,7 +81,6 @@ from airbyte_cdk.sources.streams.http.requests_native_auth.protocols import (
     TokenRotatingAuthenticator,
 )
 from airbyte_cdk.sources.streams.http.tcp_keepalive import TcpKeepaliveHTTPAdapter
-from airbyte_cdk.sources.utils.types import JsonType
 from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
 from airbyte_cdk.utils.constants import ENV_REQUEST_CACHE_PATH
 from airbyte_cdk.utils.stream_status_utils import (
@@ -432,7 +435,14 @@ class HttpClient:
 
             return response
         except BaseBackoffException as e:
-            self._logger.error("Retries exhausted with backoff exception.", exc_info=True)
+            response_body = (
+                f" Response body: {body_excerpt(e.response)}"
+                if isinstance(e.response, requests.Response)
+                else ""
+            )
+            self._logger.error(
+                f"Retries exhausted with backoff exception.{response_body}", exc_info=True
+            )
 
             is_rate_limited = (
                 isinstance(e.response, requests.Response)
@@ -441,7 +451,7 @@ class HttpClient:
 
             if is_rate_limited:
                 raise AirbyteTracedException(
-                    internal_message=f"Rate limit retry budget exhausted. Last exception: {e}",
+                    internal_message=f"Rate limit retry budget exhausted. Last exception: {e}{response_body}",
                     message="API rate limit exceeded.",
                     failure_type=FailureType.transient_error,
                     exception=e,
@@ -449,7 +459,7 @@ class HttpClient:
                 )
 
             raise AirbyteTracedException(
-                internal_message=f"Exhausted available request attempts. Exception: {e}",
+                internal_message=f"Exhausted available request attempts. Exception: {e}{response_body}",
                 message=f"Exhausted available request attempts. Please see logs for more details. Exception: {e}",
                 failure_type=e.failure_type or FailureType.system_error,
                 exception=e,
@@ -633,29 +643,6 @@ class HttpClient:
 
         return response  # type: ignore # will either return a valid response of type requests.Response or raise an exception
 
-    def _get_response_body(self, response: requests.Response) -> Optional[JsonType]:
-        """
-        Extracts and returns the body of an HTTP response.
-
-        This method attempts to parse the response body as JSON. If the response
-        body is not valid JSON, it falls back to decoding the response content
-        as a UTF-8 string. If both attempts fail, it returns None.
-
-        Args:
-            response (requests.Response): The HTTP response object.
-
-        Returns:
-            Optional[JsonType]: The parsed JSON object as a string, the decoded
-            response content as a string, or None if both parsing attempts fail.
-        """
-        try:
-            return str(response.json())
-        except requests.exceptions.JSONDecodeError:
-            try:
-                return response.content.decode("utf-8")
-            except Exception:
-                return "The Content of the Response couldn't be decoded."
-
     def _evict_key(self, prepared_request: requests.PreparedRequest) -> None:
         """
         Addresses high memory consumption when enabling concurrency in https://github.com/airbytehq/oncall/issues/6821.
@@ -818,22 +805,28 @@ class HttpClient:
                 )
 
         if error_resolution.response_action == ResponseAction.FAIL:
+            message = filter_secrets(error_resolution.error_message or "")
             if response is not None:
-                filtered_response_message = filter_secrets(
-                    f"Request (body): '{str(request.body)}'. Response (body): '{self._get_response_body(response)}'. Response (headers): '{response.headers}'."
-                )
-                error_message = f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}' and error message: '{self._error_message_parser.parse_response_error_message(response)}'. {filtered_response_message}"
+                if not message:
+                    message = filter_secrets(
+                        f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
+                    )
+                    if detail := message_detail(
+                        self._error_message_parser.parse_response_error_message, response
+                    ):
+                        message += f": {detail}"
+                internal_message = f"{message}. Response body: {body_excerpt(response)}"
             else:
-                error_message = (
+                message = message or filter_secrets(
                     f"'{request.method}' request to '{request.url}' failed with exception: '{exc}'"
                 )
+                internal_message = message
 
-            # ensure the exception message is emitted before raised
-            self._logger.error(error_message)
+            self._logger.error(internal_message)
 
             raise AirbyteTracedException(
-                internal_message=error_message,
-                message=error_resolution.error_message or error_message,
+                internal_message=internal_message,
+                message=message,
                 failure_type=error_resolution.failure_type,
             )
 
@@ -933,7 +926,7 @@ class HttpClient:
             try:
                 response.raise_for_status()
             except requests.HTTPError as e:
-                self._logger.error(response.text)
+                self._logger.error(body_excerpt(response))
                 raise e
 
     @property
