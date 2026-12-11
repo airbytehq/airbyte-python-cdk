@@ -9,7 +9,7 @@ from typing import Optional
 
 import requests
 
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
 
 MESSAGE_DETAIL_MAX_CHARS = 200
 BODY_EXCERPT_MAX_CHARS = 500
@@ -60,7 +60,7 @@ def is_json_response(response: requests.Response) -> bool:
 
 
 def bounded_text(text: str, max_chars: int) -> str:
-    one_line = " ".join(filter_secrets(text).split())
+    one_line = " ".join(redact_config_secrets(text).split())
     if max_chars <= 0:
         return ""
     if len(one_line) <= max_chars:

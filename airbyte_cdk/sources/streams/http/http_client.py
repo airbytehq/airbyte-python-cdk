@@ -81,7 +81,7 @@ from airbyte_cdk.sources.streams.http.requests_native_auth.protocols import (
     TokenRotatingAuthenticator,
 )
 from airbyte_cdk.sources.streams.http.tcp_keepalive import TcpKeepaliveHTTPAdapter
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
 from airbyte_cdk.utils.constants import ENV_REQUEST_CACHE_PATH
 from airbyte_cdk.utils.stream_status_utils import (
     as_airbyte_message as stream_status_as_airbyte_message,
@@ -805,10 +805,10 @@ class HttpClient:
                 )
 
         if error_resolution.response_action == ResponseAction.FAIL:
-            message = filter_secrets(error_resolution.error_message or "")
+            message = redact_config_secrets(error_resolution.error_message or "")
             if response is not None:
                 if not message:
-                    message = filter_secrets(
+                    message = redact_config_secrets(
                         f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
                     )
                     if detail := message_detail(
@@ -817,7 +817,7 @@ class HttpClient:
                         message += f": {detail}"
                 internal_message = f"{message}. Response body: {body_excerpt(response)}"
             else:
-                message = message or filter_secrets(
+                message = message or redact_config_secrets(
                     f"'{request.method}' request to '{request.url}' failed with exception: '{exc}'"
                 )
                 internal_message = message
