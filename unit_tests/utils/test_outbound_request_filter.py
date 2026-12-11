@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 import socket
 from unittest.mock import Mock
 
@@ -8,9 +9,12 @@ from requests import PreparedRequest, Response, Session
 from requests.exceptions import InvalidURL, ProxyError
 from urllib3.util import connection
 
+from airbyte_cdk.logger import AirbyteLogFormatter
+from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
 from airbyte_cdk.utils.outbound_request_filter import (
     BlockedDestination,
     DestinationClass,
+    OutboundProxyNotAllowedError,
     OutboundRequestPolicy,
     _normalize_hostname,
     _reset_request_filter_policy_for_testing,
@@ -18,6 +22,7 @@ from airbyte_cdk.utils.outbound_request_filter import (
     _validate_prepared_request,
     cloud_outbound_request_policy,
     init_internal_request_filter,
+    log_refused_outbound_request,
 )
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
@@ -518,7 +523,8 @@ def test_proxy_routes_are_rejected_before_connecting(mocker):
     dial = mocker.patch.object(connection, "create_connection")
     init_internal_request_filter()
 
-    with Session() as session, pytest.raises(ProxyError):
+    assert issubclass(OutboundProxyNotAllowedError, ProxyError)
+    with Session() as session, pytest.raises(OutboundProxyNotAllowedError):
         session.trust_env = False
         session.get("https://target.example/", proxies={"https": "https://proxy.example:8443"})
 
@@ -533,3 +539,45 @@ def test_filter_installation_is_idempotent(mocker):
     Session().send(_request("https://8.8.8.8/"))
 
     underlying_send.assert_called_once()
+
+
+def test_log_refused_outbound_request_formats_address_and_rule_and_masks_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    update_secrets(["secret-host.example"])
+    try:
+        with caplog.at_level(logging.WARNING, logger="airbyte"):
+            log_refused_outbound_request(
+                BlockedDestination(
+                    kind="address",
+                    destination_class="metadata_or_link_local",
+                    scheme="https",
+                    port=443,
+                    blocked_address="169.254.169.254",
+                )
+            )
+            log_refused_outbound_request(
+                BlockedDestination(
+                    kind="hostname",
+                    destination_class="other_policy",
+                    scheme="https",
+                    port=None,
+                    matched_rule="secret-host.example",
+                )
+            )
+    finally:
+        update_secrets([])
+
+    warning_records = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in warning_records] == [
+        "Outbound request refused: address metadata_or_link_local, scheme https, port 443, address 169.254.169.254",
+        "Outbound request refused: hostname other_policy, scheme https, port unknown, rule secret-host.example",
+    ]
+    formatter = AirbyteLogFormatter("%(message)s")
+    update_secrets(["secret-host.example"])
+    try:
+        formatted = formatter.format(warning_records[1])
+    finally:
+        update_secrets([])
+    assert "secret-host.example" not in formatted
+    assert "rule ****" in formatted
