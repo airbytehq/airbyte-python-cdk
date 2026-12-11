@@ -11,6 +11,9 @@ on:
   #   types:
   #     - completed
 
+permissions:
+  contents: read
+
 concurrency:
   # This is the name of the concurrency group. It is used to prevent concurrent runs of the same workflow.
   #
@@ -27,12 +30,14 @@ jobs:
     name: Get Changes
     runs-on: ubuntu-24.04
     permissions:
-      statuses: write
+      contents: read
       pull-requests: read
     steps:
       - name: Checkout Airbyte
         if: github.event_name != 'pull_request'
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - id: changes
         uses: dorny/paths-filter@v3.0.2
         with:
@@ -61,9 +66,14 @@ jobs:
 
   connectors_ci:
     needs: cdk_changes
-    # Only run on CDK source changes in non-forked PRs (fork PRs cannot mint OIDC tokens).
-    # If the condition is not met the job will be skipped (it will not fail).
-    if: needs.cdk_changes.outputs.src == 'true' && github.event.pull_request.head.repo.fork != true
+    # Runs only on CDK source changes. Skipped (not failed) on fork PRs, which cannot mint OIDC
+    # tokens, and on Dependabot PRs: this job fetches connector test secrets, and a bumped package
+    # would run next to them before anyone reviews it. To test a Dependabot bump, run this
+    # workflow by hand on its branch after review (Actions > Test Connectors > Run workflow).
+    if: >
+      needs.cdk_changes.outputs.src == 'true' &&
+      github.event.pull_request.head.repo.fork != true &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     strategy:
       fail-fast: false
       matrix:
@@ -95,7 +105,12 @@ jobs:
 
   file_based_connectors_ci:
     needs: cdk_changes
-    if: needs.cdk_changes.outputs.src == 'true' && needs.cdk_changes.outputs.file-based == 'true' && github.event.pull_request.head.repo.fork != true
+    # Same skips as `connectors_ci`, plus only on file-based changes.
+    if: >
+      needs.cdk_changes.outputs.src == 'true' &&
+      needs.cdk_changes.outputs.file-based == 'true' &&
+      github.event.pull_request.head.repo.fork != true &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     strategy:
       fail-fast: false
       matrix:
