@@ -38,9 +38,7 @@ def _format_response_error_message(response: requests.Response) -> str:
     try:
         response.raise_for_status()
     except HTTPError as exception:
-        return filter_secrets(
-            f"Response was not ok: `{str(exception)}`. Response content is: {response.text}"
-        )
+        return filter_secrets(f"Response was not ok: `{str(exception)}`.")
     # We purposefully do not add the response.content because the response is "ok" so there might be sensitive information in the payload.
     # Feel free the
     return f"Unexpected response with HTTP status {response.status_code}"

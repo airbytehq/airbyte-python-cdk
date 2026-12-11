@@ -269,7 +269,6 @@ def test_error_codes_http_stream_error_resolution_with_response_secrets_filtered
     stream = StubCustomBackoffHttpStream()
 
     # expected assertion values
-    expected_header_secret_replaced = "'authorisation_header': '__****__'"
     expected_content_str_secret_replaced = "this str contains **** secret"
 
     # mocking the response
@@ -295,10 +294,12 @@ def test_error_codes_http_stream_error_resolution_with_response_secrets_filtered
     with pytest.raises(AirbyteTracedException) as err:
         list(stream.read_records(SyncMode.full_refresh))
 
-    # we expect the header secrets are obscured
-    assert expected_header_secret_replaced in str(err._excinfo)
+    internal_message = err.value.internal_message
+    assert "authorisation_header" not in internal_message
+    assert "SECRET_X_VALUE" not in internal_message
+    assert "SECRET_VALUE" not in internal_message
     # we expect the response body values (any of them) are obscured
-    assert expected_content_str_secret_replaced in str(err._excinfo)
+    assert expected_content_str_secret_replaced in internal_message
 
 
 class AutoFailFalseHttpStream(StubBasicReadHttpStream):
@@ -689,6 +690,7 @@ def test_default_get_error_display_message_handles_http_error(mocker):
     assert non_http_err_msg is None
 
     response = requests.Response()
+    response._content = b'{"message": "valid JSON"}'
     http_exception = requests.HTTPError(response=response)
     http_err_msg = stream.get_error_display_message(http_exception)
     assert http_err_msg == "my custom message"

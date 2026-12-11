@@ -96,7 +96,10 @@ class AbstractSource(Source, ABC):
         """
         check_succeeded, error = self.check_connection(logger, config)
         if not check_succeeded:
-            return AirbyteConnectionStatus(status=Status.FAILED, message=repr(error))
+            return AirbyteConnectionStatus(
+                status=Status.FAILED,
+                message=str(error) if isinstance(error, AirbyteTracedException) else repr(error),
+            )
         return AirbyteConnectionStatus(status=Status.SUCCEEDED)
 
     def check_section_connection(
@@ -116,7 +119,10 @@ class AbstractSource(Source, ABC):
         """Same as `check`, for one section: wraps `check_section_connection` into a connection status."""
         check_succeeded, error = self.check_section_connection(logger, section, config)
         if not check_succeeded:
-            return AirbyteConnectionStatus(status=Status.FAILED, message=repr(error))
+            return AirbyteConnectionStatus(
+                status=Status.FAILED,
+                message=str(error) if isinstance(error, AirbyteTracedException) else repr(error),
+            )
         return AirbyteConnectionStatus(status=Status.SUCCEEDED)
 
     def read(

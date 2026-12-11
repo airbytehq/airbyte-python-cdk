@@ -2,6 +2,10 @@
 
 ## Upgrading to the next minor release (unreleased)
 
+### HTTP error messages no longer include full response bodies or headers
+
+User-facing HTTP errors report the request and status, with at most a short detail parsed from a JSON error. Internal errors and logs may include a bounded, secret-masked response excerpt, but not request bodies or response headers. Vector destination `format_exception` now returns one secret-masked line of at most 500 characters without a traceback.
+
 ### Destinations apply the outbound request policy on Cloud
 
 When `is_cloud_environment()` is true (`DEPLOYMENT_MODE` or `AIRBYTE_EDITION` is `cloud`), `Destination.run_cmd` installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, as `AirbyteEntrypoint` does for sources:
