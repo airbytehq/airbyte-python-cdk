@@ -11,9 +11,6 @@ on:
   #   types:
   #     - completed
 
-permissions:
-  contents: read
-
 concurrency:
   # This is the name of the concurrency group. It is used to prevent concurrent runs of the same workflow.
   #
@@ -30,14 +27,12 @@ jobs:
     name: Get Changes
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      statuses: write
       pull-requests: read
     steps:
       - name: Checkout Airbyte
         if: github.event_name != 'pull_request'
         uses: actions/checkout@v4.4.0
-        with:
-          persist-credentials: false
       - id: changes
         uses: dorny/paths-filter@v3.0.2
         with:

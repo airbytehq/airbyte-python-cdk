@@ -211,8 +211,6 @@ jobs:
   ask-for-approval:
     name: Ask dev-apis for approval on Slack
     # A fresh runner with no checkout, so no PR code runs next to the webhook.
-    # The webhook is a secret of the `Slack Releases` environment, which only `main` and `v*` tags can use.
-    environment: Slack Releases
     if: >
       github.event_name == 'workflow_dispatch' &&
       (github.event.inputs.publish_to_pypi == 'true' ||
@@ -485,7 +483,6 @@ jobs:
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
-    environment: Slack Releases
     steps:
       - name: Summarize job results
         id: summary
