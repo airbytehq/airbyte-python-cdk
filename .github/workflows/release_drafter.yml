@@ -1,3 +1,6 @@
+# Keeps the draft GitHub release (next version and release notes) up to date from the commits
+# merged to `main`. A maintainer publishes the draft by hand (see docs/RELEASES.md).
+
 name: Release Drafter
 
 on:
@@ -6,17 +9,26 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+cache-mode: none
+
 concurrency:
   group: release-drafter
   cancel-in-progress: false
 
 jobs:
   update_release_draft:
+    name: Update Release Draft
+    # The draft points at the commit the run started on, so only a run on `main` may update it.
+    if: github.ref == 'refs/heads/main'
     permissions:
-      contents: write
-      pull-requests: write
-    runs-on: ubuntu-latest
+      contents: write # create and edit the draft release
+      pull-requests: read # read the pull requests behind the merged commits
+    runs-on: ubuntu-24.04
     steps:
-      - uses: aaronsteers/semantic-pr-release-drafter@v2.2.0
+      - name: Update the release draft
+        uses: aaronsteers/semantic-pr-release-drafter@v2.2.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
