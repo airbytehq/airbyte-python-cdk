@@ -8,6 +8,11 @@ CLOUD_DEPLOYMENT_MODE = "cloud"
 _CLOUD_ENV_VARS = ("AIRBYTE_EDITION", "DEPLOYMENT_MODE")
 
 
+def is_airbyte_cloud() -> bool:
+    """Return whether `AIRBYTE_EDITION` selects Airbyte Cloud, ignoring case and surrounding whitespace."""
+    return os.environ.get("AIRBYTE_EDITION", "").strip().casefold() == CLOUD_DEPLOYMENT_MODE
+
+
 def is_cloud_environment() -> bool:
     """
     Returns True if the connector is running in a cloud environment, False otherwise.
