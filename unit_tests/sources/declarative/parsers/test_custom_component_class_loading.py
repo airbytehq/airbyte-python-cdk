@@ -4,7 +4,6 @@
 
 """Tests for the limits on which classes a custom component `class_name` can load."""
 
-import importlib
 import logging
 import sys
 from collections import OrderedDict
@@ -187,7 +186,7 @@ def test_refusal_is_a_custom_code_not_permitted_error():
     [
         pytest.param(f"{_THIS_MODULE}.not_a_class", id="function"),
         pytest.param(f"{_THIS_MODULE}.NOT_A_CLASS", id="module_attribute"),
-        pytest.param(f"{_THIS_MODULE}.importlib", id="module"),
+        pytest.param(f"{_THIS_MODULE}.sys", id="module"),
         pytest.param(f"{SDM_COMPONENTS_MODULE_NAME}.shipped_function", id="components_function"),
         pytest.param(f"{SDM_COMPONENTS_MODULE_NAME}.collections", id="components_module_import"),
     ],
