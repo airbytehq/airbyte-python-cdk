@@ -1742,9 +1742,12 @@ def test_full_refresh_read_of_stream_that_overrides_read_records_ends(requests_m
 
     assert [message for message in messages if isinstance(message, Mapping)] == records
     assert requests_mock.call_count == 1
-    state_messages = [message for message in messages if isinstance(message, AirbyteMessage)]
-    assert len(messages) == len(records) + len(state_messages)
-    assert all(message.type == Type.STATE for message in state_messages)
+    # A slice log message is also an AirbyteMessage when the airbyte logger is at DEBUG, so select the state messages by type
+    state_messages = [
+        message
+        for message in messages
+        if isinstance(message, AirbyteMessage) and message.type == Type.STATE
+    ]
     assert state_messages[-1].state.stream.stream_state == AirbyteStateBlob(
         {"__ab_full_refresh_sync_complete": True}
     )
@@ -1757,7 +1760,8 @@ def test_incremental_stream_that_overrides_read_records_stays_incremental(reques
 
     assert stream.get_cursor() is None
     assert stream._checkpoint_mode == CheckpointMode.INCREMENTAL
-    assert list(itertools.islice(stream.read_only_records(), 50)) == records
+    read_records = list(itertools.islice(stream.read_only_records(), 50))
+    assert [record for record in read_records if isinstance(record, Mapping)] == records
     assert requests_mock.call_count == 1
 
 
