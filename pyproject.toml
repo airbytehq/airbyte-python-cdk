@@ -245,7 +245,8 @@ exclude = [
 DEP001 = [
   # These are imported but not declared:
   "source_declarative_manifest",  # Imported only in dynamic import tests, not in main code
-  "google"  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "google",  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "annotationlib",  # Standard library from Python 3.14, imported only on that version
 ]
 
 # DEP002: Project should not contain unused dependencies.
@@ -257,6 +258,7 @@ DEP002 = [
   "google-cloud-secret-manager",  # Deptry can't detect that `google.cloud.secretmanager_v1` uses this package
   "dateparser",  # Used by `source-amazon-seller-partner` for parsing string-formatted dates w/ timezone abbreviations. May add to `AirbyteDateTime`.
   "unidecode",  # IMPORTANT: DO NOT USE. Added to support source-google-sheets migration. This dep is deprecated in favour of `anyascii` and is slated for removal.
+  "datadog",  # Imported with `importlib` in `manifest_server/helpers/metrics.py`, which Deptry can't detect
 
   # TODO: Remove these dependencies if not needed:
   "avro",  # Only imported in `unit_tests` code

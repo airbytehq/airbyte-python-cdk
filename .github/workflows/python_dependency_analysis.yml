@@ -1,3 +1,7 @@
+# Runs Deptry: compares the imports in the code with the dependencies in `pyproject.toml`.
+#
+# - Runs code from pull requests, forks included: do not add secrets or write permissions.
+
 name: Dependency Analysis
 
 on:
@@ -14,13 +18,21 @@ on:
       - "poetry.lock"
       - "pyproject.toml"
 
+permissions:
+  contents: read
+
+cache-mode: none
+
 jobs:
   dependency-analysis:
     name: Dependency Analysis with Deptry
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5.6.0
         with:
@@ -28,9 +40,13 @@ jobs:
       - name: Set up Poetry
         uses: snok/install-poetry@v1.4.2
         with:
-          version: "2.0.1"
+          version: "2.5.1"
       - name: Install dependencies
-        run: poetry install --all-extras
+        run: |
+          # Name the Python version to build on, then fail if the environment is on another one.
+          poetry env use python3.11
+          poetry install --all-extras
+          poetry run python --version | grep -F "Python 3.11."
 
       # Job-specific step(s):
       - name: Run Deptry

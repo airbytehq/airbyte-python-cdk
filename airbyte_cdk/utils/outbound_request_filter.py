@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import socket
 import threading
@@ -70,6 +71,24 @@ class BlockedDestination:
 
 
 DenyObserver = Callable[[BlockedDestination], None]
+
+
+class OutboundProxyNotAllowedError(requests.exceptions.ProxyError):
+    """Raised when the outbound request filter refuses a request configured to use a proxy."""
+
+
+def log_refused_outbound_request(blocked: BlockedDestination) -> None:
+    """Log a single WARNING line via the `airbyte` logger for refused addresses and hostnames."""
+    parts = [
+        f"Outbound request refused: {blocked.kind} {blocked.destination_class}",
+        f"scheme {blocked.scheme}",
+        f"port {blocked.port if blocked.port is not None else 'unknown'}",
+    ]
+    if blocked.blocked_address is not None:
+        parts.append(f"address {blocked.blocked_address}")
+    if blocked.matched_rule is not None:
+        parts.append(f"rule {blocked.matched_rule}")
+    logging.getLogger("airbyte").warning(", ".join(parts))
 
 
 @dataclass(frozen=True)
@@ -159,7 +178,7 @@ def _wrap_session_send() -> None:
         if "proxies" not in kwargs:
             kwargs["proxies"] = resolve_proxies(request, self.proxies, self.trust_env)
         if select_proxy(cast(str, request.url), kwargs["proxies"]):
-            raise requests.exceptions.ProxyError(
+            raise OutboundProxyNotAllowedError(
                 "The outbound request filter requires a direct connection. Remove the proxy for this endpoint."
             )
         token = _VALIDATED_DESTINATION.set(destination)
