@@ -13,7 +13,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, FrozenSet, Iterable, Literal, NoReturn, Tuple, cast
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse
 
 import dns.exception
 import dns.resolver
@@ -222,13 +222,6 @@ def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestinatio
     try:
         hostname = _normalize_hostname(raw_hostname)
         _reject_blocked_hostname(hostname, _ACTIVE_POLICY, scheme=scheme, port=telemetry_port)
-        _validate_host_headers(
-            request,
-            hostname,
-            _ACTIVE_POLICY,
-            scheme=scheme,
-            port=telemetry_port,
-        )
 
         if _ACTIVE_POLICY.inspect_cname_chain and not _is_ip_literal(hostname):
             for cname in _resolve_cname_chain(hostname):
@@ -259,111 +252,6 @@ def _validate_prepared_request(request: PreparedRequest) -> _ValidatedDestinatio
         raise requests.exceptions.InvalidURL(
             f"Invalid URL {parsed_url}: {exception}"
         ) from exception
-
-
-def _validate_host_headers(
-    request: PreparedRequest,
-    expected_hostname: str,
-    policy: OutboundRequestPolicy,
-    *,
-    scheme: str,
-    port: int | None,
-) -> None:
-    headers = request.headers
-    if not headers:
-        return
-
-    default_port = _DEFAULT_PORTS.get(scheme)
-    for raw_key, raw_value in headers.items():
-        if isinstance(raw_key, bytes):
-            try:
-                key = raw_key.decode("ascii")
-            except UnicodeDecodeError:
-                continue
-        elif isinstance(raw_key, str):
-            key = raw_key
-        else:
-            continue
-
-        if key.lower() != "host":
-            continue
-
-        parsed_host = _parse_host_header(raw_value)
-        if parsed_host is None:
-            _raise_blocked_destination(
-                str(raw_value),
-                BlockedDestination(
-                    "hostname",
-                    "other_policy",
-                    scheme,
-                    port,
-                    matched_rule="host_header_mismatch",
-                ),
-            )
-
-        header_hostname, header_port = parsed_host
-        _reject_blocked_hostname(header_hostname, policy, scheme=scheme, port=port)
-
-        effective_header_port = header_port if header_port is not None else default_port
-        if header_hostname != expected_hostname or (
-            port is not None and effective_header_port != port
-        ):
-            mismatched_destination = (
-                f"{header_hostname}:{header_port}"
-                if header_hostname == expected_hostname and header_port is not None
-                else header_hostname
-            )
-            _raise_blocked_destination(
-                mismatched_destination,
-                BlockedDestination(
-                    "hostname",
-                    "other_policy",
-                    scheme,
-                    port,
-                    matched_rule="host_header_mismatch",
-                ),
-            )
-
-
-def _parse_host_header(raw_value: object) -> tuple[str, int | None] | None:
-    if isinstance(raw_value, bytes):
-        try:
-            value = raw_value.decode("ascii")
-        except UnicodeDecodeError:
-            return None
-    elif isinstance(raw_value, str):
-        value = raw_value
-    else:
-        return None
-
-    stripped = value.strip(" \t")
-    if not stripped or stripped.endswith(":"):
-        return None
-    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in stripped):
-        return None
-
-    parsed = urlsplit(f"//{stripped}")
-    if (
-        parsed.path
-        or parsed.query
-        or parsed.fragment
-        or parsed.username is not None
-        or parsed.password is not None
-        or not parsed.hostname
-    ):
-        return None
-
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-
-    try:
-        normalized_host = _normalize_hostname(parsed.hostname)
-    except (UnicodeError, ValueError):
-        return None
-
-    return normalized_host, port
 
 
 def _reject_blocked_hostname(
