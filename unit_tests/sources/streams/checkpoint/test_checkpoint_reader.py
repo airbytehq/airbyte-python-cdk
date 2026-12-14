@@ -78,6 +78,50 @@ def test_resumable_full_refresh_checkpoint_reader_no_incoming_state():
     assert checkpoint_reader.next() is None
 
 
+@pytest.mark.parametrize(
+    "incoming_state",
+    [
+        pytest.param({}, id="test_no_incoming_state"),
+        pytest.param({"synthetic_page_number": 55}, id="test_incoming_state"),
+    ],
+)
+def test_resumable_full_refresh_checkpoint_reader_ends_when_state_does_not_change(incoming_state):
+    checkpoint_reader = ResumableFullRefreshCheckpointReader(stream_state=incoming_state)
+
+    assert checkpoint_reader.next() == incoming_state
+    assert checkpoint_reader.get_checkpoint() == incoming_state
+
+    # The stream did not update its state during the read, so a second read would repeat the first one
+    checkpoint_reader.observe(dict(incoming_state))
+    assert checkpoint_reader.next() is None
+    assert checkpoint_reader.get_checkpoint() == {"__ab_full_refresh_sync_complete": True}
+    assert checkpoint_reader.next() is None
+
+
+def test_resumable_full_refresh_checkpoint_reader_detects_state_changed_in_place():
+    stream_state = {"synthetic_page_number": 1}
+    checkpoint_reader = ResumableFullRefreshCheckpointReader(stream_state=stream_state)
+
+    assert checkpoint_reader.next() == {"synthetic_page_number": 1}
+
+    # The stream changes the same state object that the reader holds and does not call observe()
+    stream_state["synthetic_page_number"] = 2
+    assert checkpoint_reader.next() == {"synthetic_page_number": 2}
+
+    assert checkpoint_reader.next() is None
+    assert checkpoint_reader.get_checkpoint() == {"__ab_full_refresh_sync_complete": True}
+
+
+def test_resumable_full_refresh_checkpoint_reader_continues_when_state_returns_to_an_older_value():
+    checkpoint_reader = ResumableFullRefreshCheckpointReader(stream_state={})
+
+    assert checkpoint_reader.next() == {}
+    checkpoint_reader.observe({"synthetic_page_number": 1})
+    assert checkpoint_reader.next() == {"synthetic_page_number": 1}
+    checkpoint_reader.observe({})
+    assert checkpoint_reader.next() == {}
+
+
 def test_full_refresh_checkpoint_reader_next():
     checkpoint_reader = FullRefreshCheckpointReader([{}])
 

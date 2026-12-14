@@ -1,5 +1,6 @@
 # Copyright (c) 2024 Airbyte, Inc., all rights reserved.
 
+import copy
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Iterable, Mapping, Optional
@@ -292,15 +293,24 @@ class ResumableFullRefreshCheckpointReader(CheckpointReader):
         # from the first page in next().
         self._first_page = bool(stream_state == {})
         self._state: Mapping[str, Any] = stream_state
+        # Copy of the state that the previous call to next() returned. None means that next() did not return a state yet.
+        self._previous_state: Optional[Mapping[str, Any]] = None
 
     def next(self) -> Optional[Mapping[str, Any]]:
         if self._first_page:
             self._first_page = False
-            return self._state
         elif self._state == FULL_REFRESH_COMPLETE_STATE:
             return None
-        else:
-            return self._state
+        elif self._state == self._previous_state:
+            # The previous read did not change the state, so one more read with the same state would get the same records
+            # again without end. This is the case for a stream that is resumable only because it has a state setter (for
+            # example an HttpStream that overrides read_records() and so has no RFR cursor) and that never updates its state.
+            # One read is then the full sync.
+            self._state = FULL_REFRESH_COMPLETE_STATE
+            return None
+        # The copy is necessary because a stream can change its state object in place
+        self._previous_state = copy.deepcopy(self._state)
+        return self._state
 
     def observe(self, new_state: Mapping[str, Any]) -> None:
         self._state = new_state
