@@ -35,10 +35,10 @@ def reset_process_filter(monkeypatch):
     _reset_request_filter_policy_for_testing()
 
 
-def _request(url: str) -> PreparedRequest:
+def _request(url: str, headers: dict[object, object] | None = None) -> PreparedRequest:
     request = PreparedRequest()
     request.method = "GET"
-    request.headers = {}
+    request.headers = {} if headers is None else headers  # type: ignore[assignment]
     request.url = url
     return request
 
@@ -320,6 +320,177 @@ def test_manifest_server_can_explicitly_deny_public_airbyte_api(mocker, monkeypa
         == "Invalid URL endpoint: hostname 'api.airbyte.com' is not permitted"
     )
     resolve_cnames.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url,headers",
+    [
+        ("https://api.airbyte.com/v1/workspaces", {"Host": "api.airbyte.com"}),
+        ("https://api.airbyte.com/v1/workspaces", {"host": "API.AIRBYTE.COM."}),
+        ("https://api.airbyte.com/v1/workspaces", {"Host": "api.airbyte.com:443"}),
+        ("https://api.airbyte.com/v1/workspaces", {"Host": b"api.airbyte.com"}),
+        ("https://api.airbyte.com:8443/v1/workspaces", {"Host": "api.airbyte.com:8443"}),
+        ("https://[2001:4860:4860::8888]:8443/", {"Host": "[2001:4860:4860::8888]:8443"}),
+    ],
+)
+def test_matching_host_header_is_allowed(mocker, url: str, headers: dict[object, object]) -> None:
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
+        return_value=iter(("cloud.airbyte.io",)),
+    )
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+        return_value=_address_info("8.8.8.8", canonical_name="cloud.airbyte.io."),
+    )
+    init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
+
+    response = Session().send(_request(url, headers=headers))
+
+    assert response is underlying_send.return_value
+    underlying_send.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "headers,blocked_host",
+    [
+        ({"Host": "cloud.airbyte.com"}, "cloud.airbyte.com"),
+        ({"host": "CLOUD.AIRBYTE.COM."}, "cloud.airbyte.com"),
+        ({"Host": "cloud.airbyte.com:443"}, "cloud.airbyte.com"),
+        ({"Host": b"cloud.airbyte.com"}, "cloud.airbyte.com"),
+        ({b"Host": b"connectors.airbyte.com"}, "connectors.airbyte.com"),
+        ({"Host": "connectors.airbyte.com"}, "connectors.airbyte.com"),
+        ({"Host": "api.airbyte.com", "host": "cloud.airbyte.com"}, "cloud.airbyte.com"),
+    ],
+)
+def test_blocked_host_header_is_rejected_before_dns(
+    mocker, headers: dict[object, object], blocked_host: str
+) -> None:
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
+    resolve_cnames = mocker.patch("airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain")
+    address_lookup = mocker.patch("airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo")
+    observer = Mock()
+    init_internal_request_filter(
+        cloud_outbound_request_policy(include_airbyte_service_names=True),
+        deny_observer=observer,
+    )
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().send(_request("https://api.airbyte.com/v1/workspaces", headers=headers))
+
+    assert (
+        exc_info.value.internal_message
+        == f"Invalid URL endpoint: hostname {blocked_host!r} is not permitted"
+    )
+    observer.assert_called_once_with(
+        BlockedDestination("hostname", "protected_service", "https", 443, matched_rule=blocked_host)
+    )
+    resolve_cnames.assert_not_called()
+    address_lookup.assert_not_called()
+    underlying_send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url,host_header,expected_port,expected_destination",
+    [
+        ("https://api.airbyte.com/v1/workspaces", "other.example", 443, "other.example"),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "api.airbyte.com:8443",
+            443,
+            "api.airbyte.com:8443",
+        ),
+        (
+            "https://api.airbyte.com:8443/v1/workspaces",
+            "api.airbyte.com",
+            8443,
+            "api.airbyte.com",
+        ),
+        ("https://api.airbyte.com/v1/workspaces", "", 443, ""),
+        ("https://api.airbyte.com/v1/workspaces", "   ", 443, "   "),
+        ("https://api.airbyte.com/v1/workspaces", "api.airbyte.com:", 443, "api.airbyte.com:"),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "api.airbyte.com/path",
+            443,
+            "api.airbyte.com/path",
+        ),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "user@api.airbyte.com",
+            443,
+            "user@api.airbyte.com",
+        ),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "api.airbyte.com:notaport",
+            443,
+            "api.airbyte.com:notaport",
+        ),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "api.airbyte.com\r\nX-Injected: 1",
+            443,
+            "api.airbyte.com\r\nX-Injected: 1",
+        ),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "api.airbyte.com, cloud.airbyte.com",
+            443,
+            "api.airbyte.com, cloud.airbyte.com",
+        ),
+    ],
+)
+def test_mismatched_or_malformed_host_header_is_rejected(
+    mocker,
+    url: str,
+    host_header: str,
+    expected_port: int,
+    expected_destination: str,
+) -> None:
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
+    address_lookup = mocker.patch("airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo")
+    observer = Mock()
+    init_internal_request_filter(
+        cloud_outbound_request_policy(include_airbyte_service_names=True),
+        deny_observer=observer,
+    )
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().send(_request(url, headers={"Host": host_header}))
+
+    assert (
+        exc_info.value.internal_message
+        == f"Invalid URL endpoint: hostname {expected_destination!r} is not permitted"
+    )
+    observer.assert_called_once_with(
+        BlockedDestination(
+            "hostname",
+            "other_policy",
+            "https",
+            expected_port,
+            matched_rule="host_header_mismatch",
+        )
+    )
+    address_lookup.assert_not_called()
+    underlying_send.assert_not_called()
+
+
+def test_session_get_rejects_spoofed_host_header(mocker) -> None:
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
+    init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().get(
+            "https://api.airbyte.com/v1/workspaces",
+            headers={"Host": "cloud.airbyte.com"},
+        )
+
+    assert (
+        exc_info.value.internal_message
+        == "Invalid URL endpoint: hostname 'cloud.airbyte.com' is not permitted"
+    )
+    underlying_send.assert_not_called()
 
 
 @pytest.mark.parametrize(
