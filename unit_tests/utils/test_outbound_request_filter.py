@@ -65,10 +65,10 @@ def _address_info(*addresses: str, canonical_name: str = ""):
     "authority,address,expected",
     [
         (
-            "api.airbyte.com",
+            "cloud.airbyte.com",
             None,
             BlockedDestination(
-                "hostname", "protected_service", "https", 443, matched_rule="api.airbyte.com"
+                "hostname", "protected_service", "https", 443, matched_rule="cloud.airbyte.com"
             ),
         ),
         (
@@ -120,7 +120,7 @@ def test_deny_observer_receives_blocked_destination_before_send(
 
     init_internal_request_filter(
         OutboundRequestPolicy(
-            blocked_hosts=frozenset({"api.airbyte.com", "denied.example"}),
+            blocked_hosts=frozenset({"cloud.airbyte.com", "denied.example"}),
             blocked_networks=(ipaddress.ip_network("8.8.8.0/24"),),
         ),
         deny_observer=observer,
@@ -223,8 +223,8 @@ def test_unrelated_global_address_is_allowed(mocker):
     "hostname",
     [
         "MCP.AIRBYTE.COM.",
-        "api.airbyte.com",
-        "cloud.airbyte.io.",
+        "cloud.airbyte.com",
+        "cloud.airbyte.com.",
         "CONNECTORS.AIRBYTE.COM",
     ],
 )
@@ -236,6 +236,95 @@ def test_manifest_server_policy_rejects_normalized_airbyte_hostnames(hostname):
         Session().send(_request(f"https://{hostname}/"))
     assert exc_info.value.internal_message
     assert "hostname" in exc_info.value.internal_message
+
+
+@pytest.mark.parametrize(
+    "url,cnames,canonical_name",
+    [
+        ("https://api.airbyte.com/v1/workspaces", ("cloud.airbyte.io",), "CLOUD.AIRBYTE.IO."),
+        ("https://cloud.airbyte.io/", (), ""),
+    ],
+)
+def test_manifest_server_policy_allows_public_airbyte_frontend(
+    mocker, url: str, cnames: tuple[str, ...], canonical_name: str
+) -> None:
+    underlying_send = mocker.patch.object(Session, "send", autospec=True, return_value=Response())
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
+        return_value=iter(cnames),
+    )
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+        return_value=_address_info("8.8.8.8", canonical_name=canonical_name),
+    )
+    init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
+
+    response = Session().send(_request(url))
+
+    assert response is underlying_send.return_value
+    underlying_send.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "cname,canonical_name,address,kind,denied_destination",
+    [
+        ("mcp.airbyte.com", "", "8.8.8.8", "hostname", "mcp.airbyte.com"),
+        (
+            "cloud.airbyte.io",
+            "connectors.airbyte.com",
+            "8.8.8.8",
+            "hostname",
+            "connectors.airbyte.com",
+        ),
+        ("cloud.airbyte.com", "", "8.8.8.8", "hostname", "cloud.airbyte.com"),
+        ("cloud.airbyte.io", "cloud.airbyte.io", "10.0.0.1", "address", "10.0.0.1"),
+        ("cloud.airbyte.io", "cloud.airbyte.io", "8.8.8.8", "address", "8.8.8.8"),
+    ],
+)
+def test_public_airbyte_api_still_checks_resolved_destinations(
+    mocker,
+    monkeypatch,
+    cname: str,
+    canonical_name: str,
+    address: str,
+    kind: str,
+    denied_destination: str,
+) -> None:
+    monkeypatch.setenv("AIRBYTE_SSRF_DENY_CIDRS", "8.8.8.8/32")
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
+        return_value=iter([cname]),
+    )
+    mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
+        return_value=_address_info(address, canonical_name=canonical_name),
+    )
+    init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().send(_request("https://api.airbyte.com/v1/workspaces"))
+
+    assert (
+        exc_info.value.internal_message
+        == f"Invalid URL endpoint: {kind} {denied_destination!r} is not permitted"
+    )
+
+
+def test_manifest_server_can_explicitly_deny_public_airbyte_api(mocker, monkeypatch) -> None:
+    monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOSTS", "api.airbyte.com")
+    resolve_cnames = mocker.patch(
+        "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
+    )
+    init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
+
+    with pytest.raises(AirbyteTracedException) as exc_info:
+        Session().send(_request("https://api.airbyte.com/v1/workspaces"))
+
+    assert (
+        exc_info.value.internal_message
+        == "Invalid URL endpoint: hostname 'api.airbyte.com' is not permitted"
+    )
+    resolve_cnames.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -457,34 +546,55 @@ def test_cname_loop_is_rejected(mocker):
         list(_resolve_cname_chain("first.example"))
 
 
-def test_redirect_destination_is_revalidated(mocker):
+@pytest.mark.parametrize(
+    "start,destination_host,cnames",
+    [
+        ("https://allowed.example/start", "mcp.airbyte.com", ()),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "cloud.airbyte.com",
+            ("cloud.airbyte.io",),
+        ),
+        (
+            "https://api.airbyte.com/v1/workspaces",
+            "connectors.airbyte.com",
+            ("cloud.airbyte.io",),
+        ),
+    ],
+)
+def test_redirect_destination_is_revalidated(
+    mocker, start: str, destination_host: str, cnames: tuple[str, ...]
+) -> None:
     mocker.patch(
         "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
         return_value=_address_info("8.8.8.8"),
     )
     mocker.patch(
         "airbyte_cdk.utils.outbound_request_filter._resolve_cname_chain",
-        return_value=iter(()),
+        return_value=iter(cnames),
     )
     init_internal_request_filter(cloud_outbound_request_policy(include_airbyte_service_names=True))
 
+    destination = f"https://{destination_host}/secret"
     adapter = requests_mock.Adapter()
     adapter.register_uri(
         "GET",
-        "https://allowed.example/start",
+        start,
         status_code=302,
-        headers={"Location": "https://mcp.airbyte.com/secret"},
+        headers={"Location": destination},
     )
-    adapter.register_uri("GET", "https://mcp.airbyte.com/secret", text="should not be reached")
+    adapter.register_uri("GET", destination, text="should not be reached")
     session = Session()
     session.mount("https://", adapter)
 
     with pytest.raises(AirbyteTracedException) as exc_info:
-        session.get("https://allowed.example/start")
+        session.get(start)
 
-    assert exc_info.value.internal_message
-    assert "mcp.airbyte.com" in exc_info.value.internal_message
-    assert [request.url for request in adapter.request_history] == ["https://allowed.example/start"]
+    assert (
+        exc_info.value.internal_message
+        == f"Invalid URL endpoint: hostname {destination_host!r} is not permitted"
+    )
+    assert [request.url for request in adapter.request_history] == [start]
 
 
 @pytest.mark.parametrize("trailing_dot", ["", "."])
