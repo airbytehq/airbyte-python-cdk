@@ -644,7 +644,12 @@ class Stream(ABC):
             # We only default to the state getter/setter if the stream does not use the legacy get_updated_state() method
             try:
                 new_state = self.state  # type: ignore # This will always exist on HttpStreams, but may not for Stream
-                if new_state:
+                # An empty state is also a state change for an RFR stream. The RFR reader compares the state before and after
+                # each read, so it must see a state that the stream set back to {}.
+                if new_state or (
+                    new_state is not None
+                    and isinstance(checkpoint_reader, ResumableFullRefreshCheckpointReader)
+                ):
                     checkpoint_reader.observe(new_state)
             except AttributeError:
                 pass

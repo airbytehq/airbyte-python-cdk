@@ -1686,6 +1686,24 @@ class StubOverriddenReadRecordsOwnStateHttpStream(StubOverriddenReadRecordsHttpS
         self._own_state = {"__ab_full_refresh_sync_complete": True}
 
 
+class StubOverriddenReadRecordsStateSequenceHttpStream(StubOverriddenReadRecordsHttpStream):
+    """Stream that sets its state to the next value of a fixed sequence after each read"""
+
+    def __init__(self, states_after_read: List[Optional[Mapping[str, Any]]], **kwargs):
+        super().__init__(**kwargs)
+        self._states_after_read = iter(states_after_read)
+
+    def read_records(self, *args, **kwargs) -> Iterable[StreamData]:
+        yield from super().read_records(*args, **kwargs)
+        self.state = next(self._states_after_read)
+
+
+class StubOverriddenReadRecordsStateSequenceCursorFieldHttpStream(
+    StubOverriddenReadRecordsStateSequenceHttpStream
+):
+    cursor_field = "id"
+
+
 def _read_full_refresh_stream(stream: HttpStream, max_messages: int) -> List[Any]:
     configured_stream = ConfiguredAirbyteStream(
         stream=stream.as_airbyte_stream(),
@@ -1751,6 +1769,69 @@ def test_full_refresh_read_of_stream_that_overrides_read_records_ends(requests_m
     assert state_messages[-1].state.stream.stream_state == AirbyteStateBlob(
         {"__ab_full_refresh_sync_complete": True}
     )
+
+
+def _stream_states(messages: List[Any]) -> List[AirbyteStateBlob]:
+    return [
+        message.state.stream.stream_state
+        for message in messages
+        if isinstance(message, AirbyteMessage) and message.type == Type.STATE
+    ]
+
+
+def test_full_refresh_read_continues_when_stream_sets_state_back_to_empty(requests_mock):
+    """
+    A stream that sets its state back to {} changed its state, so the read must continue. The checkpoint reader must not
+    compare the next read with the state of an older read.
+    """
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    complete_state = {"__ab_full_refresh_sync_complete": True}
+    stream = StubOverriddenReadRecordsStateSequenceHttpStream(
+        states_after_read=[{"page": 1}, {}, complete_state]
+    )
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records * 3
+    assert requests_mock.call_count == 3
+    assert _stream_states(messages) == [
+        AirbyteStateBlob({"page": 1}),
+        AirbyteStateBlob({}),
+        AirbyteStateBlob(complete_state),
+        AirbyteStateBlob(complete_state),
+    ]
+
+
+def test_full_refresh_read_does_not_observe_none_state(requests_mock):
+    """A state of None is not a state change. The read ends after one read and the final state marks the sync as complete."""
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = StubOverriddenReadRecordsStateSequenceHttpStream(states_after_read=[None])
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records
+    assert requests_mock.call_count == 1
+    assert _stream_states(messages)[-1] == AirbyteStateBlob(
+        {"__ab_full_refresh_sync_complete": True}
+    )
+
+
+def test_incremental_read_does_not_observe_empty_state(requests_mock):
+    """Only the resumable full refresh reader gets an empty state. An incremental stream keeps its last state that is not empty."""
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = StubOverriddenReadRecordsStateSequenceCursorFieldHttpStream(states_after_read=[{}])
+    stream.state = {"id": 1}
+
+    assert stream._checkpoint_mode == CheckpointMode.INCREMENTAL
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records
+    assert requests_mock.call_count == 1
+    assert _stream_states(messages) == [AirbyteStateBlob({"id": 1})]
 
 
 def test_incremental_stream_that_overrides_read_records_stays_incremental(requests_mock):
