@@ -819,6 +819,81 @@ def test_config_update() -> None:
         assert output.record.data["latest_config_update"]
 
 
+@pytest.mark.parametrize(
+    "refresh_token_name, single_use, nested",
+    [("refresh_token", False, False), ("refresh_token", True, False), ("next_token", True, True)],
+)
+def test_oauth_refresh_response_redacts_tokens(
+    requests_mock, refresh_token_name: str, single_use: bool, nested: bool
+) -> None:
+    token_endpoint = "https://oauth.example.com/token"
+    rotated_access_token = "updated-access-token"
+    rotated_refresh_token = 'updated-refresh-"token"'
+    client_secret = "test-client-secret"
+    old_refresh_token = "original-refresh-token"
+    refresh_response = {
+        "access_token": rotated_access_token,
+        refresh_token_name: rotated_refresh_token,
+        "expires_in": 3600,
+    }
+    requests_mock.post(
+        token_endpoint, json={"data": [refresh_response]} if nested else refresh_response
+    )
+    requests_mock.get(f"{_stream_url_base}/v3/marketing/lists", json=MOCK_RESPONSE)
+    config = copy.deepcopy(TEST_READ_CONFIG)
+    config["credentials"] = {
+        "client_id": "test-client",
+        "client_secret": client_secret,
+        "refresh_token": old_refresh_token,
+    }
+    manifest = config["__injected_declarative_manifest"]
+    manifest["spec"]["connection_specification"]["properties"]["credentials"] = {
+        "type": "object",
+        "properties": {
+            "client_id": {"type": "string"},
+            "client_secret": {"type": "string", "airbyte_secret": True},
+            "refresh_token": {"type": "string", "airbyte_secret": True},
+        },
+    }
+    authenticator = {
+        "type": "OAuthAuthenticator",
+        "token_refresh_endpoint": token_endpoint,
+        "client_id": "{{ config.credentials.client_id }}",
+        "client_secret": "{{ config.credentials.client_secret }}",
+        "refresh_token": "{{ config.credentials.refresh_token }}",
+    }
+    if single_use:
+        authenticator["refresh_token_updater"] = {"refresh_token_name": refresh_token_name}
+    manifest["definitions"]["retriever"]["requester"]["authenticator"] = authenticator
+    catalog = ConfiguredAirbyteCatalogSerializer.load(CONFIGURED_CATALOG)
+    limits = TestLimits(max_records=10, max_pages_per_slice=1, max_slices=1)
+    source = create_source(config, limits, catalog)
+
+    output = handle_connector_builder_request(source, "test_read", config, catalog, [], limits)
+
+    data = output.record.data
+    if single_use:
+        assert data["latest_config_update"]["credentials"]["refresh_token"] == rotated_refresh_token
+    else:
+        assert data["latest_config_update"] is None
+    [auth_exchange] = [
+        request for request in data["auxiliary_requests"] if request["type"] == "AUTH"
+    ]
+    expected_response = {
+        "access_token": "****",
+        refresh_token_name: "****",
+        "expires_in": 3600,
+    }
+    assert json.loads(auth_exchange["response"]["body"]) == (
+        {"data": [expected_response]} if nested else expected_response
+    )
+    debug_output = json.dumps(
+        {key: data[key] for key in ("logs", "slices", "auxiliary_requests")}, default=str
+    )
+    for token in (client_secret, old_refresh_token, rotated_access_token, rotated_refresh_token):
+        assert token not in debug_output
+
+
 @patch("traceback.TracebackException.from_exception")
 def test_read_returns_error_response(mock_from_exception):
     class MockDeclarativeStream:
@@ -1482,6 +1557,66 @@ def test_handle_read_external_oauth_request(deployment_mode, token_url, expected
             error_message = output_data["logs"][0]
             assert error_message["level"] == "ERROR"
             assert expected_error in error_message["stacktrace"]
+
+
+@pytest.mark.parametrize("header_name", ["X-Api-Key", "Authorization"])
+@pytest.mark.parametrize(
+    "final_location, allowed",
+    [
+        ("/records", True),
+        ("https://API.SENDGRID.COM:443/records", True),
+        ("//other.example/records", False),
+        ("http://api.sendgrid.com/records", False),
+        ("https://api.sendgrid.com:8443/records", False),
+    ],
+)
+def test_builder_http_redirects_stay_on_origin(
+    requests_mock, monkeypatch, header_name: str, final_location: str, allowed: bool
+) -> None:
+    monkeypatch.setenv("DEPLOYMENT_MODE", "OSS")
+    config = copy.deepcopy(TEST_READ_CONFIG)
+    config["header_value"] = "test-header-value"
+    retriever = config["__injected_declarative_manifest"]["definitions"]["retriever"]
+    retriever.pop("partition_router")
+    retriever.pop("paginator")
+    retriever["requester"].pop("authenticator")
+    retriever["requester"]["request_headers"] = {header_name: "{{ config.header_value }}"}
+
+    requests_mock.get(
+        f"{_stream_url_base}/v3/marketing/lists", status_code=302, headers={"Location": "/step"}
+    )
+    requests_mock.get(
+        f"{_stream_url_base}/step", status_code=307, headers={"Location": final_location}
+    )
+    if allowed:
+        final_url = (
+            f"{_stream_url_base}{final_location}"
+            if final_location.startswith("/")
+            else final_location
+        )
+        requests_mock.get(final_url, json=MOCK_RESPONSE)
+    catalog = ConfiguredAirbyteCatalogSerializer.load(CONFIGURED_CATALOG)
+    limits = TestLimits(max_records=10, max_pages_per_slice=1, max_slices=1)
+    source = create_source(config, limits, catalog)
+
+    output = handle_connector_builder_request(source, "test_read", config, catalog, [], limits)
+
+    expected_paths = ["/v3/marketing/lists", "/step"]
+    if allowed:
+        expected_paths.append("/records")
+    assert [request.path for request in requests_mock.request_history] == expected_paths
+    assert all(
+        request.headers[header_name] == config["header_value"]
+        for request in requests_mock.request_history
+    )
+    if allowed:
+        assert output.record.data["slices"][0]["pages"][0]["records"] == MOCK_RESPONSE["result"]
+    else:
+        assert any(
+            "different origin" in log["message"]
+            for log in output.record.data["logs"]
+            if log["level"] == "ERROR"
+        )
 
 
 def test_read_stream_exception_with_secrets():

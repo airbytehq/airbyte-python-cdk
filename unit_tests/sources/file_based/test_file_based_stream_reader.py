@@ -3,7 +3,7 @@
 #
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import IOBase
 from os import path
 from typing import Any, ClassVar, Dict, Iterable, List, Mapping, Optional, Set
@@ -12,8 +12,9 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic.v1 import AnyUrl
 
+from airbyte_cdk.models import FailureType
 from airbyte_cdk.sources.file_based.config.abstract_file_based_spec import AbstractFileBasedSpec
-from airbyte_cdk.sources.file_based.exceptions import FileSizeLimitError
+from airbyte_cdk.sources.file_based.exceptions import FileSizeLimitError, FileStagingPathError
 from airbyte_cdk.sources.file_based.file_based_stream_reader import AbstractFileBasedStreamReader
 from airbyte_cdk.sources.file_based.remote_file import RemoteFile, UploadableRemoteFile
 from airbyte_cdk.sources.utils.files_directory import get_files_directory
@@ -415,6 +416,34 @@ class TestSpec(AbstractFileBasedSpec):
             set(),
             id="all_csvs_modified_exactly_on_start_date",
         ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_after_date_only_start_date",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-06", "streams": []},
+            set(),
+            set(),
+            id="all_csvs_modified_before_date_only_start_date",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05T05:54:07+02:00", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_exactly_on_start_date_with_timezone_offset",
+        ),
+        pytest.param(
+            ["**/*.csv"],
+            {"start_date": "2023-06-05T03:54:07", "streams": []},
+            {"a.csv", "a/b.csv", "a/c.csv", "a/b/c.csv", "a/c/c.csv", "a/b/c/d.csv"},
+            set(),
+            id="all_csvs_modified_exactly_on_start_date_without_timezone",
+        ),
     ],
 )
 def test_globs_and_prefixes_from_globs(
@@ -498,6 +527,133 @@ def test_preserve_sub_directories_scenarios(
     )
     assert file_paths[AbstractFileBasedStreamReader.FILE_NAME] == path.basename(source_file_path)
     assert file_paths[AbstractFileBasedStreamReader.FILE_FOLDER] == path.dirname(source_file_path)
+
+
+def _file_transfer_reader(preserve_directory_structure: bool = True) -> "TestStreamReader":
+    reader = TestStreamReader()
+    reader.config = TestSpec(
+        streams=[],
+        delivery_method={
+            "delivery_type": "use_file_transfer",
+            "preserve_directory_structure": preserve_directory_structure,
+        },
+    )
+    return reader
+
+
+@pytest.mark.parametrize(
+    "source_file_path",
+    [
+        pytest.param("../file.csv", id="parent_segment_first"),
+        pytest.param("folder/../../file.csv", id="parent_segments_past_the_staging_subdirectory"),
+        pytest.param("/../file.csv", id="leading_slash_then_parent_segment"),
+        pytest.param("//../../file.csv", id="repeated_leading_slashes_then_parent_segments"),
+        pytest.param("folder/..", id="resolves_to_the_staging_subdirectory_itself"),
+    ],
+)
+def test_staging_path_outside_the_staging_subdirectory_is_refused(
+    source_file_path: str, tmp_path: Any
+) -> None:
+    staging_directory = tmp_path / "staging"
+    staging_directory.mkdir()
+
+    with pytest.raises(FileStagingPathError) as error:
+        _file_transfer_reader()._get_file_transfer_paths(
+            source_file_path, staging_directory=str(staging_directory)
+        )
+
+    assert error.value.failure_type == FailureType.config_error
+    assert source_file_path not in str(error.value.message)
+    assert source_file_path in str(error.value.internal_message)
+    assert list(tmp_path.iterdir()) == [staging_directory]
+    assert list(staging_directory.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "source_file_path, expected_path_in_staging_subdirectory",
+    [
+        pytest.param("/folder/file.csv", "folder/file.csv", id="absolute_path"),
+        pytest.param("folder//file.csv", "folder/file.csv", id="repeated_separators"),
+        pytest.param("folder/../file.csv", "file.csv", id="parent_segment_that_stays_inside"),
+        pytest.param("folder/..file.csv", "folder/..file.csv", id="dots_in_file_name"),
+    ],
+)
+def test_staging_path_inside_the_staging_subdirectory_is_kept(
+    source_file_path: str, expected_path_in_staging_subdirectory: str, tmp_path: Any
+) -> None:
+    file_paths = _file_transfer_reader()._get_file_transfer_paths(
+        source_file_path, staging_directory=str(tmp_path)
+    )
+
+    local_file_path = file_paths[AbstractFileBasedStreamReader.LOCAL_FILE_PATH]
+    resolved_staging_directory = path.realpath(tmp_path)
+    staging_subdirectory, path_in_staging_subdirectory = path.relpath(
+        path.realpath(local_file_path), resolved_staging_directory
+    ).split(path.sep, 1)
+    assert path_in_staging_subdirectory == expected_path_in_staging_subdirectory
+    assert local_file_path == path.join(
+        str(tmp_path), staging_subdirectory, source_file_path.lstrip("/")
+    )
+
+
+def test_staging_path_without_preserved_directories_uses_the_file_name_only(tmp_path: Any) -> None:
+    file_paths = _file_transfer_reader(preserve_directory_structure=False)._get_file_transfer_paths(
+        "folder/../../file.csv", staging_directory=str(tmp_path)
+    )
+
+    assert file_paths[AbstractFileBasedStreamReader.FILE_RELATIVE_PATH] == "file.csv"
+
+
+def test_staging_directory_behind_a_symlink_is_accepted(tmp_path: Any) -> None:
+    real_staging_directory = tmp_path / "real"
+    real_staging_directory.mkdir()
+    linked_staging_directory = tmp_path / "link"
+    linked_staging_directory.symlink_to(real_staging_directory, target_is_directory=True)
+
+    file_paths = _file_transfer_reader()._get_file_transfer_paths(
+        "folder/file.csv", staging_directory=str(linked_staging_directory)
+    )
+
+    assert file_paths[AbstractFileBasedStreamReader.LOCAL_FILE_PATH].startswith(
+        str(linked_staging_directory)
+    )
+
+
+def test_staging_path_that_cannot_be_compared_with_the_staging_directory_is_refused(
+    tmp_path: Any, mocker: Any
+) -> None:
+    mocker.patch(
+        "airbyte_cdk.sources.file_based.file_based_stream_reader.path.commonpath",
+        side_effect=ValueError("Paths don't have the same drive"),
+    )
+
+    with pytest.raises(FileStagingPathError):
+        _file_transfer_reader()._get_file_transfer_paths(
+            "folder/file.csv", staging_directory=str(tmp_path)
+        )
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_does_not_download_a_file_whose_staging_path_is_refused(tmp_path: Any) -> None:
+    class RecordingRemoteFile(UploadableRemoteFile):
+        downloads: ClassVar[List[str]] = []
+
+        @property
+        def size(self) -> int:
+            return 1
+
+        def download_to_local_directory(self, local_file_path: str) -> None:
+            self.downloads.append(local_file_path)
+
+    remote_file = RecordingRemoteFile(uri="folder/../../file.csv", last_modified=datetime.now())
+
+    with pytest.raises(FileStagingPathError):
+        TestStreamReaderWithDefaultUpload().upload(
+            remote_file, str(tmp_path), logging.getLogger("airbyte")
+        )
+
+    assert RecordingRemoteFile.downloads == []
 
 
 @pytest.mark.parametrize(
@@ -591,6 +747,24 @@ def test_staging_paths_are_unique_per_file(
 def test_parse_start_date(start_date_str: str, expected: datetime) -> None:
     reader = TestStreamReader()
     assert reader._parse_start_date(start_date_str) == expected
+
+
+@pytest.mark.parametrize(
+    "start_date_str",
+    [
+        pytest.param("2025-01-01", id="date_only"),
+        pytest.param("2025-01-01T00:00:00", id="without_timezone"),
+        pytest.param("2025-01-01T00:00:00+05:30", id="with_timezone_offset"),
+    ],
+)
+def test_parse_start_date_fallback_returns_a_plain_naive_datetime(start_date_str: str) -> None:
+    reader = TestStreamReader()
+
+    start_date = reader._parse_start_date(start_date_str)
+
+    assert start_date.tzinfo is None
+    # An AirbyteDateTime without a timezone is in UTC again after any arithmetic.
+    assert (start_date + timedelta(0)).tzinfo is None
 
 
 def test_parse_start_date_respects_overridden_date_time_format() -> None:

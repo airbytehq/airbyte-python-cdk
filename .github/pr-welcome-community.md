@@ -11,19 +11,17 @@ You can test this version of the CDK using the following:
 
 ```bash
 # Run the CLI from this branch:
-uvx 'git+https://github.com/airbytehq/airbyte-python-cdk.git@{{ .branch_name }}#egg=airbyte-python-cdk[dev]' --help
+uvx 'git+https://github.com/{{ .repo_name }}.git@{{ .branch_name }}#egg=airbyte-python-cdk[dev]' --help
 
 # Update a connector to use the CDK from this branch ref:
 cd airbyte-integrations/connectors/source-example
-poe use-cdk-branch {{ .branch_name }}
+poetry add 'git+https://github.com/{{ .repo_name }}.git@{{ .branch_name }}'
 ```
 
 ### PR Slash Commands
 
 As needed or by request, Airbyte Maintainers can execute the following slash commands on your PR:
 
-- `/autofix` - Fixes most formatting and linting issues
-- `/poetry-lock` - Updates poetry.lock file
 - `/test` - Runs connector tests with the updated CDK
 - `/prerelease` - Triggers a prerelease publish with default arguments
 

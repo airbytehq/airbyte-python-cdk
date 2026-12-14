@@ -7,7 +7,7 @@ import re
 import threading
 from abc import abstractmethod
 from datetime import datetime, timedelta
-from json import JSONDecodeError
+from json import JSONDecodeError, dumps
 from typing import Any, List, Mapping, MutableMapping, Optional, Tuple, Union
 
 import backoff
@@ -30,9 +30,13 @@ _NOOP_MESSAGE_REPOSITORY = NoopMessageRepository()
 # Only the code is appended to the user-facing message: it is the entire grouping key, and unlike
 # the surrounding prose it is identical on every attempt at the same failure.
 _PROVIDER_ERROR_CODE_PATTERN = re.compile(r"^[A-Za-z]{3,}\d{4,}\b")
+_REFRESH_TOKEN_REJECTED_GUIDANCE = (
+    "Refresh token was rejected by the OAuth provider (invalid, expired, or already used). "
+    "Re-authenticate this source's credentials in its connection settings."
+)
 # Upper bound on the provider-controlled text appended to the user-facing message. Both the
 # RFC 6749 `error` token and the extracted code come from the provider, so both are still capped.
-# The longest standard token (`unsupported_grant_type`, 22) plus a 7-digit Entra code is 37
+# The longest standard token (`unsupported_grant_type`, 22) plus a 7-digit provider code is 37
 # characters, so this leaves roughly 2x headroom while still bounding a misbehaving provider.
 _PROVIDER_ERROR_DETAIL_MAX_LENGTH = 64
 # How much of the raw provider response is kept in the internal message, which is logged and is not
@@ -68,14 +72,19 @@ class AbstractOauth2Authenticator(AuthBase):
         refresh_token_error_status_codes: Tuple[int, ...] = (),
         refresh_token_error_key: str = "",
         refresh_token_error_values: Tuple[str, ...] = (),
+        refresh_token_error_messages: Optional[Mapping[str, str]] = None,
     ) -> None:
         """
         If all of refresh_token_error_status_codes, refresh_token_error_key, and refresh_token_error_values are set,
         then http errors with such params will be wrapped in AirbyteTracedException.
+        refresh_token_error_messages maps fixed provider error strings to fixed user-facing messages.
         """
         self._refresh_token_error_status_codes = refresh_token_error_status_codes
         self._refresh_token_error_key = refresh_token_error_key
         self._refresh_token_error_values = refresh_token_error_values
+        self._refresh_token_error_messages: Mapping[str, str] = dict(
+            refresh_token_error_messages or {}
+        )
 
     def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
         """Attach the HTTP headers required to authenticate on the HTTP request"""
@@ -315,6 +324,34 @@ class AbstractOauth2Authenticator(AuthBase):
     def _truncate(value: str, max_length: int) -> str:
         return value if len(value) <= max_length else value[:max_length] + "..."
 
+    @staticmethod
+    def _extract_provider_error_code(
+        response_content: Optional[Mapping[str, Any]],
+    ) -> Optional[str]:
+        if not response_content:
+            return None
+        description = response_content.get("error_description")
+        if isinstance(description, str):
+            code_match = _PROVIDER_ERROR_CODE_PATTERN.match(description.strip())
+            if code_match:
+                return code_match.group()
+        return None
+
+    def _get_refresh_token_error_message(
+        self, response_content: Optional[Mapping[str, Any]]
+    ) -> Optional[str]:
+        if not self._refresh_token_error_messages or not response_content:
+            return None
+        candidates = [self._extract_provider_error_code(response_content)]
+        for key in ("error_description", "error"):
+            value = response_content.get(key)
+            if isinstance(value, str):
+                candidates.append(" ".join(value.split()))
+        for candidate in candidates:
+            if candidate and candidate in self._refresh_token_error_messages:
+                return self._refresh_token_error_messages[candidate]
+        return None
+
     def _build_provider_error_detail(
         self, response_content: Optional[Mapping[str, Any]]
     ) -> Optional[str]:
@@ -324,14 +361,10 @@ class AbstractOauth2Authenticator(AuthBase):
         Only the standard OAuth 2.0 `error` field (RFC 6749 section 5.2) and the provider error
         code leading `error_description` are used. Both are stable for a given failure, so the same
         failure produces a byte-identical message on every attempt and the platform groups them
-        into a single failure summary. The description prose is deliberately excluded: it is
-        free-form, and providers embed per-request values in it -- Microsoft Entra's
-        `AADSTS700082` carries the token issue timestamp in its first sentence -- which would make
-        the grouping key unbounded. The code alone is what distinguishes a revoked grant
-        (`AADSTS50173`) from a misconfigured client (`AADSTS7000218`) or a Conditional Access
-        requirement (`AADSTS50076`). The full response body is preserved in the internal message,
-        which is logged. Which provider errors reach this path at all is set by the
-        authenticator's `refresh_token_error_*` configuration.
+        into a single failure summary. The description prose is deliberately excluded because it
+        can contain per-request values, which would make the grouping key unbounded. The full
+        response body is preserved in the internal message, which is logged. Which provider errors
+        reach this path at all is set by the authenticator's `refresh_token_error_*` configuration.
         """
         if not response_content:
             return None
@@ -339,11 +372,9 @@ class AbstractOauth2Authenticator(AuthBase):
         error = response_content.get("error")
         if isinstance(error, str) and error.strip():
             parts.append(" ".join(error.split()))
-        description = response_content.get("error_description")
-        if isinstance(description, str):
-            code_match = _PROVIDER_ERROR_CODE_PATTERN.match(description.strip())
-            if code_match:
-                parts.append(code_match.group())
+        provider_error_code = self._extract_provider_error_code(response_content)
+        if provider_error_code:
+            parts.append(provider_error_code)
         if not parts:
             return None
         return self._truncate(
@@ -443,16 +474,15 @@ class AbstractOauth2Authenticator(AuthBase):
 
             response_json = response.json()
 
-            try:
-                # extract the access token and add to secrets to avoid logging the raw value
-                access_key = self._extract_access_token(response_json)
-                if access_key:
-                    add_to_secrets(access_key)
-            except ResponseKeysMaxRecurtionReached as e:
-                # could not find the access token in the response, so do nothing
-                pass
+            for extract_token in (self._extract_access_token, self._extract_refresh_token):
+                try:
+                    token = extract_token(response_json)
+                except ResponseKeysMaxRecurtionReached:
+                    continue
+                if token:
+                    add_to_secrets(token)
 
-            self._log_response(response)
+            self._log_response(response, response_data=response_json)
 
             return response_json
         except requests.exceptions.RequestException as e:
@@ -465,10 +495,10 @@ class AbstractOauth2Authenticator(AuthBase):
                     )
             error_content = self._parse_error_response_content(e.response)
             if self._wrap_refresh_token_exception(e, response_content=error_content):
+                # Configured messages are fixed connector strings for failure-summary grouping.
                 message = (
-                    "Refresh token was rejected by the OAuth provider (invalid, expired, or "
-                    "already used). Re-authenticate this source's credentials in its connection "
-                    "settings."
+                    self._get_refresh_token_error_message(error_content)
+                    or _REFRESH_TOKEN_REJECTED_GUIDANCE
                 )
                 provider_error_detail = self._build_provider_error_detail(error_content)
                 if provider_error_detail:
@@ -653,12 +683,31 @@ class AbstractOauth2Authenticator(AuthBase):
         """
         return _NOOP_MESSAGE_REPOSITORY
 
-    def _log_response(self, response: requests.Response) -> None:
+    @staticmethod
+    def _redact_token_fields(data: Any, token_fields: set[str]) -> Any:
+        if isinstance(data, dict):
+            return {
+                key: (
+                    "****"
+                    if key in token_fields and isinstance(value, str) and value
+                    else AbstractOauth2Authenticator._redact_token_fields(value, token_fields)
+                )
+                for key, value in data.items()
+            }
+        if isinstance(data, list):
+            return [
+                AbstractOauth2Authenticator._redact_token_fields(value, token_fields)
+                for value in data
+            ]
+        return data
+
+    def _log_response(self, response: requests.Response, *, response_data: Any = None) -> None:
         """
         Logs the HTTP response using the message repository if it is available.
 
         Args:
             response (requests.Response): The HTTP response to log.
+            response_data: Parsed JSON from a successful token response.
         """
         if self._message_repository:
             self._message_repository.log_message(
@@ -670,6 +719,16 @@ class AbstractOauth2Authenticator(AuthBase):
                     self._NO_STREAM_NAME,
                     is_auxiliary=True,
                     type="AUTH",
+                    response_body=(
+                        dumps(
+                            self._redact_token_fields(
+                                response_data,
+                                {self.get_access_token_name(), self.get_refresh_token_name()},
+                            )
+                        )
+                        if response_data is not None
+                        else None
+                    ),
                 ),
             )
 

@@ -1,13 +1,92 @@
 import hashlib
+import logging
 from unittest.mock import Mock, patch
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from airbyte_cdk.connector_builder.models import StreamRead as CDKStreamRead
 from airbyte_cdk.manifest_server.app import app
+from airbyte_cdk.manifest_server.routers import manifest
+
+pytestmark = pytest.mark.usefixtures("inline_manifest_operations")
 
 client = TestClient(app)
+BUILDER_REQUEST_ID_HEADER = "X-Airbyte-Builder-Request-Id"
+BUILDER_REQUEST_ID = "d31133b1-01b2-4553-a167-1921c331fc21"
+
+
+@pytest.mark.parametrize("operation", ["test_read", "full_resolve"])
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ([BUILDER_REQUEST_ID.upper()], BUILDER_REQUEST_ID),
+        ([], None),
+        (["invalid-header-marker"], None),
+        (["d31133b1-01b2-1553-a167-1921c331fc21"], None),
+        ([BUILDER_REQUEST_ID, BUILDER_REQUEST_ID], None),
+        ([f"{BUILDER_REQUEST_ID},{BUILDER_REQUEST_ID}"], None),
+    ],
+)
+def test_builder_worker_operations_forward_a_single_uuidv4(
+    operation, values, expected, monkeypatch, caplog
+) -> None:
+    run_operation = Mock(side_effect=HTTPException(status_code=400, detail="Worker reached"))
+    monkeypatch.setattr(manifest, "run_operation", run_operation)
+    caplog.set_level(logging.INFO)
+    payload = {
+        "manifest": {},
+        "config": {},
+        "stream_name": "items",
+        "context": {"request_id": "forged-body-id"},
+    }
+
+    response = client.post(
+        f"/v1/manifest/{operation}",
+        json=payload,
+        headers=[(BUILDER_REQUEST_ID_HEADER, value) for value in values],
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Worker reached"}
+    assert BUILDER_REQUEST_ID_HEADER not in response.headers
+    run_operation.assert_called_once()
+    assert run_operation.call_args.args[0] == operation
+    assert run_operation.call_args.kwargs.get("builder_request_id") == expected
+    assert "invalid-header-marker" not in caplog.text
+
+
+@pytest.mark.parametrize("operation", ["check", "discover"])
+def test_other_worker_operations_ignore_builder_request_id(operation, monkeypatch) -> None:
+    run_operation = Mock(side_effect=HTTPException(status_code=400, detail="Worker reached"))
+    monkeypatch.setattr(manifest, "run_operation", run_operation)
+
+    response = client.post(
+        f"/v1/manifest/{operation}",
+        json={"manifest": {}, "config": {}, "context": {"request_id": "forged-body-id"}},
+        headers={BUILDER_REQUEST_ID_HEADER: BUILDER_REQUEST_ID},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Worker reached"}
+    assert BUILDER_REQUEST_ID_HEADER not in response.headers
+    run_operation.assert_called_once()
+    assert run_operation.call_args.args[0] == operation
+    assert run_operation.call_args.kwargs.get("builder_request_id") is None
+
+
+@pytest.mark.parametrize("operation", ["test_read", "full_resolve", "resolve"])
+def test_builder_request_id_does_not_bypass_service_auth(operation, monkeypatch) -> None:
+    monkeypatch.setenv("AB_MANIFEST_SERVER_JWT_SIGNATURE_SECRET", "synthetic-signing-key")
+    response = client.post(
+        f"/v1/manifest/{operation}",
+        json={"manifest": {}, "config": {}, "stream_name": "items"},
+        headers={BUILDER_REQUEST_ID_HEADER: BUILDER_REQUEST_ID},
+    )
+
+    assert response.status_code == 401
+    assert BUILDER_REQUEST_ID_HEADER not in response.headers
 
 
 class TestManifestRouter:
@@ -592,7 +671,8 @@ class TestManifestRouter:
         data = response.json()
         assert "detail" in data
         assert "Error checking connection:" in data["detail"]
-        assert "Failed to connect to API" in data["detail"]
+        assert "Failed to connect to API" not in data["detail"]
+        assert "internal error occurred (error id" in data["detail"]
 
     @patch("airbyte_cdk.manifest_server.routers.manifest.ManifestCommandProcessor")
     @patch("airbyte_cdk.manifest_server.routers.manifest.build_source")
@@ -618,7 +698,8 @@ class TestManifestRouter:
         data = response.json()
         assert "detail" in data
         assert "Error discovering streams:" in data["detail"]
-        assert "Schema validation failed" in data["detail"]
+        assert "Schema validation failed" not in data["detail"]
+        assert "internal error occurred (error id" in data["detail"]
 
     @patch("airbyte_cdk.manifest_server.routers.manifest.build_source")
     def test_resolve_cdk_error_handling(self, mock_build_source, sample_manifest):
@@ -636,7 +717,8 @@ class TestManifestRouter:
         data = response.json()
         assert "detail" in data
         assert "Error resolving manifest:" in data["detail"]
-        assert "'NoneType' object has no attribute 'get'" in data["detail"]
+        assert "NoneType" not in data["detail"]
+        assert "internal error occurred (error id" in data["detail"]
 
     @patch("airbyte_cdk.manifest_server.routers.manifest.build_source")
     def test_full_resolve_cdk_error_handling(
@@ -654,4 +736,19 @@ class TestManifestRouter:
         data = response.json()
         assert "detail" in data
         assert "Error full resolving manifest:" in data["detail"]
-        assert "Missing required field 'streams'" in data["detail"]
+        assert "Missing required field 'streams'" not in data["detail"]
+        assert "internal error occurred (error id" in data["detail"]
+
+
+def test_internal_error_log_keeps_stack_trace(caplog):
+    from airbyte_cdk.manifest_server.routers.manifest import _error_detail
+
+    error = OSError("/srv/internal/path is unavailable")
+    try:
+        raise error
+    except OSError as exc:
+        with caplog.at_level(logging.ERROR, logger="airbyte.manifest-server"):
+            detail = _error_detail("Error checking connection", exc)
+
+    assert "/srv/internal/path" not in detail
+    assert caplog.records[-1].exc_info[1] is error

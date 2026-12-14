@@ -93,6 +93,12 @@ To generate the documentation, run `poe docs-generate` or to build and open the 
 
 The `docs-generate` Poe task is mapped to the `run()` function of `docs/generate.py`. Documentation pages will be generated in the `docs/generated` folder (ignored by git). You can also download auto-generated API docs for any GitHub push by navigating to the "Summary" tab of the docs generation check in GitHub Actions.
 
+## Pinning GitHub Actions
+
+Reference actions by exact release tag (e.g. `actions/checkout@v4.4.0`) or, if the needed commit has no release tag, by full commit SHA. [`.github/workflows/actions.lock`](../.github/workflows/actions.lock) pins action dependencies to commit SHAs.
+
+Install the extension with `gh extension install github/gh-actions-lock`. After adding or changing an action reference, run `gh actions-lock --no-narrow` from the repository root and commit the workflow and lockfile changes together. The **Verify actions lockfile** check runs on pull requests and pushes to `main`. See GitHub's [workflow dependency lockfiles documentation](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
+
 ## Release Management
 
 Please see the [Release Management](./RELEASES.md) guide for information on how to perform releases and pre-releases.
@@ -109,13 +115,11 @@ Only tests within the `unit_tests` directory will be run by `airbyte-ci`. If you
 
 ### Q: What GitHub slash commands are available and who can run them?
 
-Only Airbyte CDK maintainers can run slash commands. The most common slash commands are as follows:
+Only Airbyte CDK maintainers can run slash commands. The available slash commands are as follows:
 
-- `/autofix`- Corrects any linting or formatting issues and commits the change back to the repo.
-- `/poetry-lock` - Re-locks dependencies and updates the `poetry.lock` file, then commits the changes back to the repo. This is helpful after merging in updates from main, or when creating a PR in the browser - such as for version bumps or dependency updates directly in the PR.
-- `/poe ...` - Runs a Poe task in CI. If files are modified (e.g. as with `/poe build`), they will be committed back to your branch.
+- `/prerelease` - Publishes a prerelease of the PR's branch.
 
-The full list of available slash commands can be found in the [slash command dispatch file](https://github.com/airbytehq/airbyte-python-cdk/blob/main/.github/workflows/slash_command_dispatch.yml#L21-L25).
+The full list of available slash commands can be found in the [slash command dispatch file](https://github.com/airbytehq/airbyte-python-cdk/blob/main/.github/workflows/slash_command_dispatch.yml).
 
 # Appendix: Advanced Topics
 

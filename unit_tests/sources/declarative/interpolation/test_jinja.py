@@ -68,6 +68,20 @@ def test_literals(s, value):
     assert val == value
 
 
+@pytest.mark.parametrize("template", ["{{ 'A' * 10_001 }}", "{{ config.count * [1, 2] }}"])
+def test_sequence_repetition_is_bounded(template: str) -> None:
+    with pytest.raises(ValueError, match="sequence repetition exceeds"):
+        interpolation.eval(template, {"count": 5_001})
+
+
+def test_small_sequence_repetition_is_unchanged() -> None:
+    assert interpolation.eval("{{ 'A' * 1024 }}", {}) == "A" * 1024
+
+
+def test_numeric_multiplication_is_not_bounded() -> None:
+    assert interpolation.eval("{{ 100_000 * 100_000 }}", {}) == 10_000_000_000
+
+
 @pytest.mark.parametrize(
     "context, input_string, expected_value",
     [
@@ -371,3 +385,19 @@ def test_given_valid_type_complex_when_eval_then_return_string():
     val = interpolation.eval(s, config, valid_types=(complex,))
 
     assert isinstance(val, complex)
+
+
+def test_template_caches_are_bounded():
+    from airbyte_cdk.sources.declarative.interpolation.jinja import _TEMPLATE_CACHE_SIZE
+
+    interpolation = JinjaInterpolation()
+    for i in range(_TEMPLATE_CACHE_SIZE + 10):
+        assert interpolation.eval(f"{{{{ config['key'] }}}}-{i}", config={"key": "v"}) == f"v-{i}"
+
+    assert JinjaInterpolation._compile.cache_info().currsize <= _TEMPLATE_CACHE_SIZE
+    assert (
+        JinjaInterpolation._find_undeclared_variables.cache_info().currsize <= _TEMPLATE_CACHE_SIZE
+    )
+
+    # The first template has been evicted; rendering it again must compile it afresh.
+    assert interpolation.eval("{{ config['key'] }}-0", config={"key": "other"}) == "other-0"

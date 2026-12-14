@@ -2,8 +2,9 @@
 """Each config in `acceptance-test-config.yml` runs the command of the section that lists it.
 
 `spec` validates the config against the spec, `connection` runs `check`, `discovery` runs
-`discover`, and `basic_read` and `full_refresh` run a full-refresh `read`. The `incremental`
-section is not collected. A config listed under several sections runs the union of their commands.
+`discover`, and `basic_read` and `full_refresh` run a full-refresh `read`. An `incremental` entry
+with a `future_state.future_state_path` is a scenario of its own that reads from that state. A config
+listed under several of the other sections runs the union of their commands.
 """
 
 from __future__ import annotations
@@ -23,11 +24,16 @@ from airbyte_cdk.models import (
     AirbyteConnectionStatus,
     AirbyteMessage,
     AirbyteRecordMessage,
+    AirbyteStateBlob,
     AirbyteStateMessage,
+    AirbyteStateType,
     AirbyteStream,
+    AirbyteStreamState,
+    AirbyteStreamStatus,
     ConfiguredAirbyteCatalog,
     ConnectorSpecification,
     Status,
+    StreamDescriptor,
     SyncMode,
     Type,
 )
@@ -44,12 +50,24 @@ from airbyte_cdk.test.standard_tests import ConnectorTestSuiteBase, SourceTestSu
 from airbyte_cdk.test.standard_tests._assertions import assert_config_matches_spec
 from airbyte_cdk.test.standard_tests._job_runner import IConnector
 from airbyte_cdk.test.standard_tests.docker_base import (
+    CONNECTOR_WORKDIR_ARGS,
     DockerConnectorTestSuite,
     skip_unless_runs,
 )
 from airbyte_cdk.utils.connector_paths import ACCEPTANCE_TEST_CONFIG
+from airbyte_cdk.utils.stream_status_utils import as_airbyte_message as stream_status_message
+from unit_tests.test.standard_test_stubs import VALID_CONFIG
+from unit_tests.test.standard_test_stubs import Reached as _Reached
+from unit_tests.test.standard_test_stubs import catalog_message as _catalog_message
+from unit_tests.test.standard_test_stubs import entry as _entry
+from unit_tests.test.standard_test_stubs import record_message as _record_message
+from unit_tests.test.standard_test_stubs import run_without_skip as _run_without_skip
+from unit_tests.test.standard_test_stubs import scenario as _scenario
+from unit_tests.test.standard_test_stubs import state_message as _state_message
+from unit_tests.test.standard_test_stubs import stream_json as _stream_json
+from unit_tests.test.standard_test_stubs import stub_docker as _stub_docker
+from unit_tests.test.standard_test_stubs import suite_class as _suite_class
 
-POKEAPI_RESOURCE_DIR = Path(__file__).parent.parent / "resources" / "source_pokeapi_w_components_py"
 IMAGE = "airbyte/source-test:dev"
 
 SPEC_WITH_LONG_API_KEY: dict[str, Any] = {
@@ -57,7 +75,6 @@ SPEC_WITH_LONG_API_KEY: dict[str, Any] = {
     "required": ["api_key"],
     "properties": {"api_key": {"type": "string", "minLength": 20}},
 }
-VALID_CONFIG = {"api_key": "x" * 20}
 # Too short for the spec: validation fails on the value itself, which must not leak.
 SECRET_CONFIG = {"api_key": "hunter2-secret"}
 
@@ -79,74 +96,6 @@ STATIC = AirbyteStream(
     json_schema={"type": "object"},
     supported_sync_modes=[SyncMode.full_refresh],
 )
-
-
-class _Reached(Exception):
-    """Raised by a fake connector or Docker command to prove a test body ran past its skips."""
-
-
-_SuiteT = TypeVar("_SuiteT", bound=DockerConnectorTestSuite)
-
-
-def _suite_class(
-    tmp_path: Path,
-    acceptance_tests: dict[str, Any],
-    *,
-    base: type[_SuiteT],
-    make_connector: Callable[[], IConnector] | None = None,
-) -> type[_SuiteT]:
-    """Build a suite class over a temporary connector dir holding `acceptance_tests`.
-
-    `create_connector` returns `make_connector()`, or raises `_Reached` when none is given.
-    """
-    connector_root = tmp_path / "source-test"
-    connector_root.mkdir(exist_ok=True)
-    (connector_root / ACCEPTANCE_TEST_CONFIG).write_text(
-        yaml.safe_dump({"acceptance_tests": acceptance_tests})
-    )
-    shutil.copy(POKEAPI_RESOURCE_DIR / "metadata.yaml", connector_root / "metadata.yaml")
-
-    def get_connector_root_dir(cls: type) -> Path:
-        return connector_root
-
-    def create_connector(self: Any, scenario: ConnectorTestScenario | None) -> IConnector:
-        if make_connector is None:
-            raise _Reached(scenario.id if scenario else None)
-        return make_connector()
-
-    return cast(
-        type[_SuiteT],
-        type(
-            "_Suite",
-            (base,),
-            {
-                "get_connector_root_dir": classmethod(get_connector_root_dir),
-                "create_connector": create_connector,
-            },
-        ),
-    )
-
-
-def _scenario(
-    *sections: str,
-    config: dict[str, Any] | None = None,
-    name: str = "config",
-    **extra: Any,
-) -> ConnectorTestScenario:
-    """A scenario over an inline config, listed under `sections` (none: built by hand).
-
-    The config defaults to `VALID_CONFIG`: an empty config dict counts as no config at all.
-    """
-    return ConnectorTestScenario(
-        config_path=Path(f"secrets/{name}.json"),
-        config_dict=VALID_CONFIG if config is None else config,
-        sections=tuple(sections),
-        **extra,
-    )
-
-
-def _entry(config_path: str, **extra: Any) -> dict[str, Any]:
-    return {"config_path": config_path, **extra}
 
 
 ALL_SECTIONS_CONFIG: dict[str, Any] = {
@@ -201,9 +150,10 @@ def test_every_section_maps_to_the_command_cat_ran_it_with() -> None:
         "discovery": {"discover"},
         "basic_read": {"read"},
         "full_refresh": {"read"},
+        "incremental": {"read_from_future_state"},
     }
     assert SCENARIO_SECTIONS == tuple(SECTION_COMMANDS)
-    assert ALL_COMMANDS == {"spec", "check", "discover", "read"}
+    assert ALL_COMMANDS == {"spec", "check", "discover", "read", "read_from_future_state"}
 
 
 def test_get_scenarios_collects_every_section(tmp_path: Path) -> None:
@@ -214,11 +164,12 @@ def test_get_scenarios_collects_every_section(tmp_path: Path) -> None:
         "integration_tests/invalid_config.json",
         "secrets/config.json",
         "secrets/config_full_refresh.json",
+        "secrets/config_incremental.json",
         "secrets/config_old.json",
         "secrets/config_read_only.json",
     ], (
-        "iam_role configs, entries without config_path and the `incremental` section are "
-        "skipped; the rest are deduplicated"
+        "iam_role configs, entries without config_path and `incremental` entries without a "
+        "future state are skipped; the rest are deduplicated"
     )
 
     full = scenarios["secrets/config.json"]
@@ -234,8 +185,17 @@ def test_get_scenarios_collects_every_section(tmp_path: Path) -> None:
     assert invalid.status == "failed"
 
     read_only = scenarios["secrets/config_read_only.json"]
-    assert read_only.sections == ("basic_read",), "its `incremental` entry is ignored"
+    assert read_only.sections == ("basic_read",), "its `incremental` entry has no future state"
     assert read_only.commands == {"read"}
+
+    incremental = scenarios["secrets/config_incremental.json"]
+    assert incremental.sections == ("incremental",)
+    assert incremental.commands == {"read_from_future_state"}
+    assert incremental.configured_catalog_path == Path("integration_tests/incremental_catalog.json")
+    assert incremental.future_state is not None
+    assert incremental.future_state.future_state_path == Path(
+        "integration_tests/abnormal_state.json"
+    )
 
     for config_path, section, command in [
         ("secrets/config_old.json", "discovery", "discover"),
@@ -324,6 +284,7 @@ def test_dedup_scenarios_merges_the_read_catalogs(
         pytest.param(("discovery",), {"discover"}, id="discovery"),
         pytest.param(("basic_read",), {"read"}, id="basic_read"),
         pytest.param(("full_refresh",), {"read"}, id="full_refresh"),
+        pytest.param(("incremental",), {"read_from_future_state"}, id="incremental"),
         pytest.param(("discovery", "basic_read"), {"discover", "read"}, id="mixed"),
         pytest.param(SCENARIO_SECTIONS, ALL_COMMANDS, id="every_section"),
     ],
@@ -345,7 +306,7 @@ def test_commands_property(sections: tuple[str, ...], expected: set[ScenarioComm
         assert derived.commands == expected
 
 
-@pytest.mark.parametrize("section", ["sequential_reads", "incremental"])
+@pytest.mark.parametrize("section", ["sequential_reads", "future_state"])
 def test_unknown_section_is_rejected(section: str) -> None:
     with pytest.raises(ValidationError, match="Unknown `acceptance-test-config.yml` section"):
         _scenario(section)
@@ -391,7 +352,26 @@ SUITE_TEST_COMMANDS: dict[str, frozenset[ScenarioCommand]] = {
     "test_discover": frozenset({"discover"}),
     "test_basic_read": frozenset({"read"}),
     "test_fail_read_with_bad_catalog": frozenset({"read"}),
+    "test_read_from_future_state": frozenset({"read_from_future_state"}),
 }
+
+FUTURE_STATE_PATH = Path("integration_tests/abnormal_state.json")
+
+
+def _gated_scenario(suite: Any, test_name: str, *sections: str) -> ConnectorTestScenario:
+    """A scenario listed under `sections`, with a future state file for the future-state tests.
+
+    Without one, the future-state tests skip for every section, which would hide their gating.
+    """
+    if "future_state" not in test_name:
+        return _scenario(*sections)
+    state_path = suite.get_connector_root_dir() / FUTURE_STATE_PATH
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps([json.loads(_state_message("users"))["state"]]))
+    return _scenario(
+        *sections,
+        future_state=ConnectorTestScenario.FutureState(future_state_path=FUTURE_STATE_PATH),
+    )
 
 
 @pytest.mark.parametrize("section", SCENARIO_SECTIONS)
@@ -402,11 +382,11 @@ def test_source_suite_runs_each_test_for_its_sections(
     tmp_path: Path, test_name: str, commands: frozenset[ScenarioCommand], section: str
 ) -> None:
     suite = _suite_class(tmp_path, ALL_SECTIONS_CONFIG, base=SourceTestSuiteBase)()
-    scenario = _scenario(section)
+    scenario = _gated_scenario(suite, test_name, section)
 
     if SECTION_COMMANDS[section] & commands:
         with pytest.raises(_Reached):
-            getattr(suite, test_name)(scenario)
+            _run_without_skip(getattr(suite, test_name), scenario)
     else:
         with pytest.raises(pytest.skip.Exception, match=r"do(es)? not run for scenario"):
             getattr(suite, test_name)(scenario)
@@ -418,7 +398,7 @@ def test_source_suite_runs_every_test_for_hand_built_scenarios(
 ) -> None:
     suite = _suite_class(tmp_path, ALL_SECTIONS_CONFIG, base=SourceTestSuiteBase)()
     with pytest.raises(_Reached):
-        getattr(suite, test_name)(_scenario())
+        _run_without_skip(getattr(suite, test_name), _gated_scenario(suite, test_name))
 
 
 @pytest.mark.parametrize("test_name", ["test_check", "test_config_matches_spec"])
@@ -435,6 +415,7 @@ DOCKER_TEST_COMMANDS: dict[str, frozenset[ScenarioCommand]] = {
     "test_docker_image_build_and_config_matches_spec": frozenset({"spec"}),
     "test_docker_image_build_and_discover": frozenset({"discover"}),
     "test_docker_image_build_and_read": frozenset({"read"}),
+    "test_docker_image_build_and_read_from_future_state": frozenset({"read_from_future_state"}),
 }
 
 
@@ -443,8 +424,8 @@ def _docker_kwargs(test_name: str) -> dict[str, Any]:
         "connector_image_override": IMAGE,  # skips the image build
         "connector_base_image_override": None,
     }
-    if test_name == "test_docker_image_build_and_read":
-        kwargs |= {"read_from_streams": "all", "read_scenarios": "all"}
+    if test_name.startswith("test_docker_image_build_and_read"):
+        kwargs |= {"read_from_streams": "default", "read_scenarios": "all"}
     return kwargs
 
 
@@ -465,12 +446,20 @@ def test_docker_suite_runs_each_test_for_its_sections(
     monkeypatch.setattr(
         "airbyte_cdk.test.standard_tests.docker_base.run_docker_airbyte_command", _reached
     )
+    # The future-state test gets the spec before its first command, and skips when `spec` fails.
+    # A stub keeps it from reading a spec another test left in the session-wide cache.
+    monkeypatch.setattr(
+        "airbyte_cdk.test.standard_tests.docker_base._run_docker_spec",
+        lambda connector_image, *, connector_name: ConnectorSpecification(
+            connectionSpecification={}
+        ),
+    )
     suite = _suite_class(tmp_path, ALL_SECTIONS_CONFIG, base=DockerConnectorTestSuite)()
-    scenario = _scenario(section)
+    scenario = _gated_scenario(suite, test_name, section)
 
     if SECTION_COMMANDS[section] & commands:
         with pytest.raises(_Reached):
-            getattr(suite, test_name)(scenario, **_docker_kwargs(test_name))
+            _run_without_skip(getattr(suite, test_name), scenario, **_docker_kwargs(test_name))
     else:
         with pytest.raises(pytest.skip.Exception, match=r"do(es)? not run for scenario"):
             getattr(suite, test_name)(scenario, **_docker_kwargs(test_name))
@@ -507,7 +496,7 @@ def test_config_matches_spec_validates_the_config_without_leaking_it(
 ) -> None:
     suite = _suite_class(tmp_path, {}, base=base, make_connector=_SpecSource)()
 
-    suite.test_config_matches_spec(_scenario("spec", config=VALID_CONFIG))
+    _run_without_skip(suite.test_config_matches_spec, _scenario("spec", config=VALID_CONFIG))
 
     with pytest.raises(
         AssertionError,
@@ -583,12 +572,25 @@ class _ReadSource(Source):
             return
         for configured_stream in catalog.streams:
             name = configured_stream.stream.name
+            yield stream_status_message(StreamDescriptor(name=name), AirbyteStreamStatus.STARTED)
             yield AirbyteMessage(
                 type=Type.RECORD,
                 record=AirbyteRecordMessage(
                     stream=name, data={"id": 1, "updated_at": "2026-01-01"}, emitted_at=0
                 ),
             )
+            # The final state the CDK emits once a full-refresh stream completes.
+            yield AirbyteMessage(
+                type=Type.STATE,
+                state=AirbyteStateMessage(
+                    type=AirbyteStateType.STREAM,
+                    stream=AirbyteStreamState(
+                        stream_descriptor=StreamDescriptor(name=name),
+                        stream_state=AirbyteStateBlob(__ab_no_cursor_state_message=True),
+                    ),
+                ),
+            )
+            yield stream_status_message(StreamDescriptor(name=name), AirbyteStreamStatus.COMPLETE)
 
 
 def _read_suite(
@@ -625,8 +627,9 @@ def test_discover_fails_on_an_empty_catalog(tmp_path: Path) -> None:
 def test_basic_read_reads_every_stream_full_refresh(tmp_path: Path) -> None:
     catalogs: list[ConfiguredAirbyteCatalog] = []
     suite = _read_suite(tmp_path, "records", [USERS, EVENTS, STATIC], catalogs)
-    suite.test_basic_read(
-        _scenario("basic_read", empty_streams=[{"name": "static", "bypass_reason": "no data"}])
+    _run_without_skip(
+        suite.test_basic_read,
+        _scenario("basic_read", empty_streams=[{"name": "static", "bypass_reason": "no data"}]),
     )
     assert _configured(catalogs[-1]) == [
         ("users", SyncMode.full_refresh, None),
@@ -668,12 +671,13 @@ def test_basic_read_reads_the_declared_catalog_full_refresh(tmp_path: Path, sect
     suite = _read_suite(tmp_path, "records", [USERS, EVENTS, STATIC], catalogs)
     catalog_path = _write_declared_catalog(tmp_path, "static", "users", "static", "events")
 
-    suite.test_basic_read(
+    _run_without_skip(
+        suite.test_basic_read,
         _scenario(
             section,
             configured_catalog_path=catalog_path,
             empty_streams=[{"name": "events", "bypass_reason": "no data"}],
-        )
+        ),
     )
 
     assert _configured(catalogs[-1]) == [
@@ -743,19 +747,6 @@ def test_basic_read_fails_without_a_declared_status(
 # --- Docker path -------------------------------------------------------------------------------
 
 
-def _stream_json(
-    name: str, sync_modes: list[str], cursor: list[str] | None = None
-) -> dict[str, Any]:
-    stream: dict[str, Any] = {
-        "name": name,
-        "json_schema": {"type": "object"},
-        "supported_sync_modes": sync_modes,
-    }
-    if cursor:
-        stream |= {"source_defined_cursor": True, "default_cursor_field": cursor}
-    return stream
-
-
 SPEC_MESSAGE = json.dumps(
     {"type": "SPEC", "spec": {"connectionSpecification": SPEC_WITH_LONG_API_KEY}}
 )
@@ -767,54 +758,15 @@ TRACE_ERROR_MESSAGE = json.dumps(
 )
 
 
-def _catalog_message(*streams: dict[str, Any]) -> str:
-    return json.dumps({"type": "CATALOG", "catalog": {"streams": list(streams)}})
-
-
-def _record_message(stream: str) -> str:
-    return json.dumps(
-        {"type": "RECORD", "record": {"stream": stream, "data": {"id": 1}, "emitted_at": 0}}
-    )
-
-
-def _stub_docker(
-    monkeypatch: pytest.MonkeyPatch,
-    responses: dict[str, list[str]],
-    read_catalogs: list[dict[str, Any]] | None = None,
-) -> list[list[str]]:
-    """Answer each connector command run "in Docker" with canned messages; record the commands.
-
-    The configured catalog mounted into each `read` is appended to `read_catalogs`.
-    """
-    calls: list[list[str]] = []
-
-    def _fake_run_docker_airbyte_command(
-        cmd: list[str], *, raise_if_errors: bool = False
-    ) -> EntrypointOutput:
-        calls.append(cmd)
-        command = next(part for part in cmd if part in ("spec", "check", "discover", "read"))
-        if command == "read" and read_catalogs is not None:
-            mount = next(part for part in cmd if part.endswith(":/secrets/catalog.json"))
-            read_catalogs.append(json.loads(Path(mount.rsplit(":", 1)[0]).read_text()))
-        result = EntrypointOutput(messages=responses[command], command=cmd)
-        if raise_if_errors:
-            result.raise_if_errors()
-        return result
-
-    monkeypatch.setattr(
-        "airbyte_cdk.test.standard_tests.docker_base.run_docker_airbyte_command",
-        _fake_run_docker_airbyte_command,
-    )
-    return calls
-
-
 def test_docker_config_matches_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _stub_docker(monkeypatch, {"spec": [SPEC_MESSAGE]})
     suite = _suite_class(tmp_path, {}, base=DockerConnectorTestSuite)()
     kwargs = _docker_kwargs("test_docker_image_build_and_config_matches_spec")
 
-    suite.test_docker_image_build_and_config_matches_spec(
-        _scenario("spec", config=VALID_CONFIG), **kwargs
+    _run_without_skip(
+        suite.test_docker_image_build_and_config_matches_spec,
+        _scenario("spec", config=VALID_CONFIG),
+        **kwargs,
     )
     assert calls[-1][-2:] == [IMAGE, "spec"]
 
@@ -831,10 +783,13 @@ def test_docker_discover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     )
     suite = _suite_class(tmp_path, {}, base=DockerConnectorTestSuite)()
 
-    suite.test_docker_image_build_and_discover(
-        _scenario("discovery"), **_docker_kwargs("test_docker_image_build_and_discover")
+    _run_without_skip(
+        suite.test_docker_image_build_and_discover,
+        _scenario("discovery"),
+        **_docker_kwargs("test_docker_image_build_and_discover"),
     )
     assert calls[-1][-4:-1] == [IMAGE, "discover", "--config"]
+    assert calls[-1][3:7] == list(CONNECTOR_WORKDIR_ARGS)
 
 
 @pytest.mark.parametrize(
@@ -887,13 +842,19 @@ def test_docker_read_configures_the_catalog_for_the_section(
                     _stream_json("static", ["full_refresh"]),
                 )
             ],
-            "read": [_record_message("users"), _record_message("events")],
+            "read": [
+                _record_message("users"),
+                _state_message("users"),
+                _record_message("events"),
+                _state_message("events"),
+            ],
         },
         read_catalogs=catalogs,
     )
     suite = _suite_class(tmp_path, {}, base=DockerConnectorTestSuite)()
 
-    suite.test_docker_image_build_and_read(
+    _run_without_skip(
+        suite.test_docker_image_build_and_read,
         # `empty_streams` used to crash the Docker read (names compared as streams).
         _scenario(*sections, empty_streams=[{"name": "static", "bypass_reason": "no data"}]),
         **_docker_kwargs("test_docker_image_build_and_read"),
@@ -927,7 +888,8 @@ def test_docker_read_uses_the_declared_catalog(
     catalog_path = _write_declared_catalog(tmp_path, "static", "users", "events")
     kwargs = _docker_kwargs("test_docker_image_build_and_read")
 
-    suite.test_docker_image_build_and_read(
+    _run_without_skip(
+        suite.test_docker_image_build_and_read,
         _scenario(
             "full_refresh",
             configured_catalog_path=catalog_path,
@@ -943,10 +905,15 @@ def test_docker_read_uses_the_declared_catalog(
         ("events", "full_refresh", None, {"type": "object"}),
     ], "the catalog's streams, full refresh even when incremental comes first, discovered schemas"
 
-    # `--read-from-streams` narrows the declared catalog further.
-    suite.test_docker_image_build_and_read(
-        _scenario("full_refresh", configured_catalog_path=catalog_path),
-        **(kwargs | {"read_from_streams": ["users", "not_in_catalog"]}),
+    # `--read-from-streams` narrows the declared catalog, minus `empty_streams`, further.
+    _run_without_skip(
+        suite.test_docker_image_build_and_read,
+        _scenario(
+            "full_refresh",
+            configured_catalog_path=catalog_path,
+            empty_streams=[{"name": "static", "bypass_reason": "no data"}],
+        ),
+        **(kwargs | {"read_from_streams": ["users", "static"]}),
     )
     assert [s["stream"]["name"] for s in catalogs[-1]["streams"]] == ["users"]
 
