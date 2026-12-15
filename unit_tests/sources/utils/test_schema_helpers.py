@@ -9,8 +9,10 @@ import os
 import shutil
 import sys
 import traceback
+import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import Mock
 
 import jsonref
 import pytest
@@ -79,6 +81,32 @@ def test_should_not_fail_validation_for_valid_config(spec_object):
     config = {"api_token": "something"}
     check_config_against_spec_or_exit(config, spec_object)
     assert True, "should pass validation with valid config"
+
+
+@pytest.mark.parametrize(
+    "uri", ["https://schemas.example.invalid/config.json", "file:///config.json"]
+)
+def test_config_schema_does_not_retrieve_external_resources(monkeypatch, spec_object, uri):
+    urlopen = Mock()
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    spec_object.connectionSpecification = {"$ref": uri}
+
+    with pytest.raises(AirbyteTracedException, match="Use only references") as exc_info:
+        check_config_against_spec_or_exit({}, spec_object)
+
+    assert exc_info.value.failure_type == FailureType.config_error
+    urlopen.assert_not_called()
+
+
+def test_config_schema_resolves_in_document_references(spec_object):
+    spec_object.connectionSpecification = {
+        "definitions": {"config": {"type": "object", "required": ["api_token"]}},
+        "$ref": "#/definitions/config",
+    }
+
+    check_config_against_spec_or_exit({"api_token": "something"}, spec_object)
+    with pytest.raises(AirbyteTracedException, match="required property"):
+        check_config_against_spec_or_exit({}, spec_object)
 
 
 class TestResourceSchemaLoader:

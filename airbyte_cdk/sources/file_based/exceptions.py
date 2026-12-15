@@ -170,5 +170,9 @@ class FileSizeLimitError(CustomFileBasedException):
     pass
 
 
+class FileStagingPathError(CustomFileBasedException):
+    pass
+
+
 class EmptyFileSchemaInferenceError(AirbyteTracedException):
     pass

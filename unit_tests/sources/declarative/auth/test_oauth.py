@@ -13,12 +13,17 @@ import freezegun
 import pytest
 import requests
 from requests import Response
+from requests_mock import Mocker
 
-from airbyte_cdk.models import FailureType
+from airbyte_cdk.models import FailureType, Level
 from airbyte_cdk.sources.declarative.auth import DeclarativeOauth2Authenticator
 from airbyte_cdk.sources.declarative.auth.jwt import JwtAuthenticator
+from airbyte_cdk.sources.message import InMemoryMessageRepository
+from airbyte_cdk.sources.streams.http.requests_native_auth.oauth import (
+    SingleUseRefreshTokenOauth2Authenticator,
+)
 from airbyte_cdk.test.mock_http import HttpMocker, HttpRequest, HttpResponse
-from airbyte_cdk.utils import AirbyteTracedException
+from airbyte_cdk.utils import AirbyteTracedException, airbyte_secrets_utils
 from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets, update_secrets
 from airbyte_cdk.utils.datetime_helpers import AirbyteDateTime, ab_datetime_now, ab_datetime_parse
 
@@ -37,6 +42,63 @@ config = {
     "access_token": "some_access_token",
 }
 parameters = {"refresh_token": "some_refresh_token"}
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_oauth_diagnostics_mask_credentials(
+    rotate: bool, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    endpoint = "https://oauth.example.com/token"
+    client_secret = "fake-client-credential"
+    old_refresh_token = "fake-prior-credential"
+    access_token = "fake-access-credential"
+    new_refresh_token = "fake-renewed-credential"
+    monkeypatch.setattr(
+        airbyte_secrets_utils, "__SECRETS_FROM_CONFIG", [client_secret, old_refresh_token]
+    )
+    repository = InMemoryMessageRepository(Level.DEBUG)
+    token_config = {"credentials": {"refresh_token": old_refresh_token}}
+    requests_mock.post(
+        endpoint,
+        json={
+            "access_token": access_token,
+            "expires_in": 1000,
+            "tokens": {"custom_refresh_key": new_refresh_token},
+        },
+    )
+
+    if rotate:
+        authenticator = SingleUseRefreshTokenOauth2Authenticator(
+            token_config,
+            token_refresh_endpoint=endpoint,
+            client_id="example-client",
+            client_secret=client_secret,
+            refresh_token_name="custom_refresh_key",
+            message_repository=repository,
+            emit_control_message_to_message_repository=True,
+        )
+        authenticator.refresh_and_set_access_token()
+        assert token_config["credentials"]["refresh_token"] == new_refresh_token
+    else:
+        declarative_authenticator = DeclarativeOauth2Authenticator(
+            token_refresh_endpoint=endpoint,
+            client_id="example-client",
+            client_secret=client_secret,
+            refresh_token=old_refresh_token,
+            refresh_token_name="custom_refresh_key",
+            message_repository=repository,
+            config=token_config,
+            parameters={},
+        )
+        refreshed_access_token, _ = declarative_authenticator.refresh_access_token()
+        assert refreshed_access_token == access_token
+
+    (message,) = [entry.log.message for entry in repository.consume_queue() if entry.log]
+    assert json.loads(message)["http"]["type"] == "AUTH"
+    assert not any(
+        credential in message
+        for credential in (client_secret, old_refresh_token, access_token, new_refresh_token)
+    )
 
 
 class TestOauth2Authenticator:

@@ -1,6 +1,13 @@
+# Builds the two published Docker images (source-declarative-manifest and manifest-server) for
+# amd64 and arm64, without pushing them.
+#
+# - Runs code from pull requests, forks included: do not add secrets, write permissions or a push.
+
 name: Docker Build Check
 permissions:
   contents: read
+
+cache-mode: none
 
 on:
   pull_request:
@@ -11,15 +18,17 @@ jobs:
   sdm-docker-build-check:
     name: SDM Docker Image Build
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Build the Python package to create the wheel files needed for the Docker build
       - name: Build Python Package
-        uses: hynek/build-and-inspect-python-package@v2
+        uses: hynek/build-and-inspect-python-package@v2.18.0
         env:
           POETRY_DYNAMIC_VERSIONING_BYPASS: "0.0.0dev0"
 
@@ -29,15 +38,23 @@ jobs:
           mkdir -p dist
           cp /tmp/baipp/dist/*.whl dist/
 
+      # The QEMU and BuildKit images are pinned by digest. To update one, change its tag and its
+      # digest together, in both jobs here and in `publish.yml`.
       - name: Set up QEMU for multi-platform builds
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v3.7.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v3.12.0
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          cache-binary: false
 
       - name: Build Docker image for multiple platforms
         id: docker-build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v5.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -46,7 +63,7 @@ jobs:
           outputs: type=image,name=target,annotation-index.org.opencontainers.image.description=SDM Docker image for PR ${{ github.event.pull_request.number }}
 
       - name: Build Docker image for bytecode check (linux/amd64)
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v5.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -94,21 +111,29 @@ jobs:
   manifest-server-docker-build-check:
     name: Manifest Server Docker Image Build
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up QEMU for multi-platform builds
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v3.7.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v3.12.0
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          cache-binary: false
 
       - name: Build Manifest Server Docker image for multiple platforms
         id: manifest-server-build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v5.4.0
         with:
           context: .
           file: airbyte_cdk/manifest_server/Dockerfile

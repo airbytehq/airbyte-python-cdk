@@ -4024,12 +4024,31 @@ def test_read_concurrent_declarative_source(
     test_name, manifest, pages, expected_records, expected_calls
 ):
     _stream_name = "Rates"
-    with patch.object(SimpleRetriever, "_fetch_next_page", side_effect=pages) as mock_retriever:
+
+    def call_key(stream_slice, next_page_token=None):
+        return json.dumps([dict(stream_slice), next_page_token], sort_keys=True)
+
+    def partition_of(record):
+        return record.get("partition", 0)
+
+    # Partitions are read concurrently, so answer each call by its arguments (not in call order).
+    # Each page is handed out once, so an unexpected repeat of a call fails instead of looping.
+    page_by_call = {call_key(*expected.args): page for expected, page in zip(expected_calls, pages)}
+
+    def fetch_next_page(stream_slice, next_page_token=None):
+        return page_by_call.pop(call_key(stream_slice, next_page_token))
+
+    with patch.object(
+        SimpleRetriever, "_fetch_next_page", side_effect=fetch_next_page
+    ) as mock_retriever:
         output_data = [
             message.record.data for message in _run_read(manifest, _stream_name) if message.record
         ]
-        assert output_data == expected_records
-        mock_retriever.assert_has_calls(expected_calls)
+        # Only the order of the partitions is free: the records of one partition stay in order.
+        assert sorted(output_data, key=partition_of) == sorted(expected_records, key=partition_of)
+        mock_retriever.assert_has_calls(expected_calls, any_order=True)
+        # The list of calls, unlike `call_count`, is updated atomically across threads.
+        assert len(mock_retriever.call_args_list) == len(expected_calls)
 
 
 def test_only_parent_streams_use_cache():
@@ -7127,9 +7146,9 @@ def test_given_refresh_token_updater_when_read_then_exactly_one_connector_config
     )
 
 
-def test_given_refresh_token_updater_and_connector_builder_mode_when_read_then_control_message_yielded_once(
-    capsys,
-):
+def test_given_refresh_token_updater_and_connector_builder_mode_when_read_then_control_message_is_only_yielded(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     config = _single_use_refresh_token_config()
     catalog = _single_use_refresh_token_catalog()
     source = ConcurrentDeclarativeSource(
@@ -7138,6 +7157,7 @@ def test_given_refresh_token_updater_and_connector_builder_mode_when_read_then_c
         catalog=catalog,
         state=None,
         emit_connector_builder_messages=True,
+        custom_components_trusted=False,
         limits=TestLimits(max_records=10, max_pages_per_slice=10, max_slices=10, max_streams=10),
     )
 
@@ -7149,7 +7169,7 @@ def test_given_refresh_token_updater_and_connector_builder_mode_when_read_then_c
     assert len(yielded_control_messages) == 1
     assert yielded_control_messages[0].control.type == OrchestratorType.CONNECTOR_CONFIG
     connector_config_messages = _connector_config_lines(capsys.readouterr().out)
-    assert len(connector_config_messages) == 1
+    assert not connector_config_messages
 
 
 def test_given_refresh_token_updater_when_check_then_connector_config_message_on_stdout(capsys):

@@ -9,6 +9,8 @@ from typing import Any, Callable, Dict, Generator, Mapping, Optional, cast
 from jsonschema import Draft7Validator, ValidationError, validators
 from jsonschema.protocols import Validator
 
+from airbyte_cdk.sources.utils.schema_helpers import NO_EXTERNAL_SCHEMA_RETRIEVAL
+
 MAX_NESTING_DEPTH = 3
 json_to_python_simple = {
     "string": str,
@@ -227,7 +229,7 @@ class TypeTransformer:
         """
         if TransformConfig.NoTransform in self._config:
             return
-        normalizer = self._normalizer(schema)
+        normalizer = self._normalizer(schema, registry=NO_EXTERNAL_SCHEMA_RETRIEVAL)
         for e in normalizer.iter_errors(record):
             """
             just calling normalizer.validate() would throw an exception on

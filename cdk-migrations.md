@@ -2,6 +2,31 @@
 
 ## Upgrading to the next minor release (unreleased)
 
+### Destinations apply the outbound request policy on Cloud
+
+When `is_cloud_environment()` is true (`DEPLOYMENT_MODE` or `AIRBYTE_EDITION` is `cloud`), `Destination.run_cmd` installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, as `AirbyteEntrypoint` does for sources:
+
+- `requests` calls to plain `http://` URLs (`InvalidSchema`), through a proxy (`OutboundProxyNotAllowedError`, a `ProxyError` subclass), or to addresses that are not globally routable (`AirbyteTracedException` with `config_error`) are refused before a connection is opened. Each refused address or hostname is logged as one `WARNING`.
+- A hostname that does not resolve raises `requests.exceptions.InvalidURL`, which is not a `ConnectionError`, and the lookup runs on every request. Retry on `RequestException` rather than `ConnectionError`.
+- HTTP clients other than `requests` are not covered.
+
+On every deployment, `check` reports failures the way sources do: a `config_error` traced exception, an `InvalidSchema`, or an `OutboundProxyNotAllowedError` that escapes `check` yields a `TRACE` and a `FAILED` `CONNECTION_STATUS` and exits 0, and other traced errors yield a `TRACE` before failing. A `check` that catches `Exception` itself keeps its own `FAILED` message. During `write`, an escaping `InvalidSchema` or `OutboundProxyNotAllowedError` is raised as an `AirbyteTracedException` with `FailureType.config_error`. `Destination._run_check` now yields its messages, so an override must return an iterable.
+
+### The in-process Standard Tests build sources whose constructor requires `catalog`, `config` and `state`
+
+Previously the in-process Standard Tests (`SourceTestSuiteBase`, which `airbyte-cdk connector test` and the suite from `create_connector_test_suite()` use) called the connector class with no arguments. Python sources built on `YamlDeclarativeSource`, `FileBasedSource` or `ConcurrentSourceAdapter` require `catalog`, `config` and `state`, so every test failed with a `TypeError` before reaching the connector. `create_connector()` now passes the arguments the class or factory requires: `config` receives the scenario's config (an empty dict when the scenario has none, for example for `spec`), and `catalog` and `state` receive `None`, as the connector's `run.py` passes them when it launches without a catalog or state. A class or factory with an optional `config` also receives the scenario's config, when the scenario has one, since `run.py` passes `--config`. When the class or factory accepts `catalog`, `config` or `state`, required or optional, its `read` is done by a source built with the catalog, state and config file of the `read` command, as `run.py` builds it: a file-based source takes its stream schemas from the catalog it is built with, and a declarative Python source whose constructor takes an optional `config` evaluates that config in its components when it is built. A class that requires any other argument (a `FileBasedSource` used directly also needs `stream_reader` and `spec_class`) fails with a `TypeError` that names the argument.
+
+No action is needed for connectors whose constructor takes no required arguments. A connector that worked around the old behaviour by overriding `create_connector()` in its own test suite can drop the override once it pins this release, unless the source needs more than `catalog`, `config` and `state`. A source whose constructor requires other arguments keeps overriding `create_connector()`, or exports a factory function under the connector class name.
+
+A Python source built on `ConcurrentDeclarativeSource` (for example through `YamlDeclarativeSource`) reads only the state it is built with. For a suite that inherits `create_connector()`:
+
+- `test_read_from_future_state` runs when the class or factory accepts `state`, since the source that reads is built with the read's state. When it does not, the test still fails with a message saying the source is built without the read's state.
+- `test_basic_read` moves its cursor state hooks to the source that reads, so every cursor state check runs, the checkpoint check included (see "`test_basic_read` checks the cursor state of a declarative source" below).
+
+### The manifest server rejects requests when `AB_JWT_SIGNATURE_SECRET` is unset
+
+The manifest server's `/v1/manifest/*` routes used to accept every request when `AB_JWT_SIGNATURE_SECRET` was unset or blank. They now return `503`. Set `AB_JWT_SIGNATURE_SECRET` to the secret its callers sign tokens with, or, for local development only, set `AIRBYTE_MANIFEST_SERVER_ALLOW_UNAUTHENTICATED=true` to keep running without authentication. The secret is used exactly as set, including any surrounding whitespace.
+
 ### `test_basic_read` checks the cursor state of a declarative source
 
 For a `ConcurrentDeclarativeSource` (manifest-only connectors and Python sources built on one), `test_basic_read` now checks the cursor state its read emits, without another read. The declarative factory builds the same cursor whatever sync mode the catalog configures, so the full-refresh read emits the state an incremental sync would. A config listed under `basic_read` fails when:
@@ -17,7 +42,7 @@ Records without a cursor value the cursor can parse are reported as a `CursorSta
 
 To check more checkpoints, the suite lifts the per-partition state throttle during the read of a config whose cursor state it checks: it emits per-partition state at more partition closes than a sync does (all of the first 100, then fewer, at most 300 per stream), only for streams whose cursor has a `step`. A config that sets `validate_state_messages: false`, or that is not listed under `basic_read`, reads with the production throttle. `ConcurrentPerPartitionCursor` now reads the throttle interval from the class attribute `STATE_EMIT_INTERVAL_SECONDS` (600 seconds, as before).
 
-Streams without a `ConcurrentCursor` or `ConcurrentPerPartitionCursor` (no cursor, `FinalStateCursor`, custom or file-based cursors), sources that are not a `ConcurrentDeclarativeSource`, and the Docker read (`test_docker_image_build_and_read`) are not checked. A suite whose `read` runs on another instance of the source than the one `create_connector` returns gets every check except the checkpoint check; for a `ConcurrentCursor` stream with a `step`, a `CursorStateWarning` says so. Failure messages name streams, fields, partition keys and counts, never record or state values.
+Streams without a `ConcurrentCursor` or `ConcurrentPerPartitionCursor` (no cursor, `FinalStateCursor`, custom or file-based cursors), sources that are not a `ConcurrentDeclarativeSource`, and the Docker read (`test_docker_image_build_and_read`) are not checked. A suite whose `read` runs on another instance of the source than the one `create_connector` returns gets every check except the checkpoint check; for a `ConcurrentCursor` stream with a `step`, a `CursorStateWarning` says so. A suite that inherits `create_connector` from `ConnectorTestSuiteBase` gets every check: when its `read` builds another source for the command, the hooks move to that source. Failure messages name streams, fields, partition keys and counts, never record or state values.
 
 Migration steps:
 

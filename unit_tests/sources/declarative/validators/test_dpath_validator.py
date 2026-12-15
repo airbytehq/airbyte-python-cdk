@@ -5,7 +5,9 @@ from unittest import TestCase
 import pytest
 
 from airbyte_cdk.sources.declarative.validators.dpath_validator import DpathValidator
+from airbyte_cdk.sources.declarative.validators.validate_regex import ValidateRegex
 from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
+from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 
 class MockValidationStrategy(ValidationStrategy):
@@ -94,3 +96,19 @@ class TestDpathValidator(TestCase):
         validator.validate({"users": [{"name": "Octavia"}]})
 
         assert not strategy.validate_called
+
+
+@pytest.mark.parametrize("segment", ["0", "*"])
+def test_regex_validation_includes_index_or_wildcard_in_error(segment: str) -> None:
+    validator = DpathValidator(
+        field_path=["credentials", segment, "domain"], strategy=ValidateRegex("[a-z]+")
+    )
+    validator.validate({"credentials": [{"domain": "tenant"}]})
+
+    with pytest.raises(AirbyteTracedException) as exc:
+        validator.validate({"credentials": [{"domain": "invalid.example"}]})
+
+    assert exc.value.message == (
+        f"Configuration field 'credentials/{segment}/domain' does not match the required format. "
+        "Enter a value in the required format."
+    )

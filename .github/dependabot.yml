@@ -31,3 +31,6 @@ updates:
         update-types:
           - patch
           - minor
+        exclude-patterns:
+          # This action can create and edit releases: each update gets its own PR and review.
+          - "aaronsteers/semantic-pr-release-drafter"

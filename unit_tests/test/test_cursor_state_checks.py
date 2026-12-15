@@ -43,7 +43,11 @@ from airbyte_cdk.sources.declarative.partition_routers import SubstreamPartition
 from airbyte_cdk.sources.streams.concurrent.cursor import ConcurrentCursor
 from airbyte_cdk.test.entrypoint_wrapper import AirbyteEntrypointException, read
 from airbyte_cdk.test.models import ConnectorTestScenario
-from airbyte_cdk.test.standard_tests import CursorStateWarning, DeclarativeSourceTestSuite
+from airbyte_cdk.test.standard_tests import (
+    CursorStateWarning,
+    DeclarativeSourceTestSuite,
+    SourceTestSuiteBase,
+)
 from airbyte_cdk.test.standard_tests._cursor_state_checks import (
     CHECK_ERRORS,
     CHECKPOINTS,
@@ -1484,3 +1488,62 @@ def test_basic_read_warns_when_the_reference_source_cannot_build(tmp_path: Path)
     ]
     assert len(messages) == 1
     assert "building the source's streams failed with `ZeroDivisionError`" in messages[0]
+
+
+def _python_source_suite(
+    tmp_path: Path, manifest: Mapping[str, Any]
+) -> tuple[SourceTestSuiteBase, list[ConcurrentDeclarativeSource]]:
+    """A suite of a Python declarative source, and the sources it builds.
+
+    The suite inherits `create_connector`, whose `read` builds the source again for the command.
+    """
+    _suite(tmp_path, manifest)
+    built: list[ConcurrentDeclarativeSource] = []
+
+    class _PythonSource(ConcurrentDeclarativeSource):
+        def __init__(self, catalog: Any, config: Any, state: Any) -> None:
+            super().__init__(
+                source_config=copy.deepcopy(dict(manifest)),
+                config=config,
+                catalog=catalog,
+                state=state,
+            )
+            built.append(self)
+
+    class _PythonSourceSuite(SourceTestSuiteBase):
+        connector = _PythonSource
+
+        @classmethod
+        def get_connector_root_dir(cls) -> Path:
+            return tmp_path
+
+    return _PythonSourceSuite(), built
+
+
+@pytest.mark.parametrize(
+    "stream, scenario",
+    [
+        pytest.param(_stream("events", "/events", _cursor(step="P1D")), {}, id="cursor"),
+        pytest.param(
+            _children(_cursor(step="P3D")),
+            {"empty_streams": [{"name": "parents"}]},
+            id="per_partition_cursor",
+        ),
+    ],
+)
+def test_basic_read_checks_the_checkpoints_of_a_source_built_for_the_read_command(
+    tmp_path: Path, stream: Mapping[str, Any], scenario: Mapping[str, Any]
+) -> None:
+    """The hooks move to the source that reads, so its slices are recorded."""
+    suite, built = _python_source_suite(tmp_path, _manifest(stream))
+    with requests_mock.Mocker() as mocker, warnings.catch_warnings():
+        warnings.simplefilter("error", CursorStateWarning)
+        _Api(late_days=5).install(mocker)
+        with pytest.raises(AssertionError, match="checkpoints do not skip records"):
+            suite.test_basic_read(_scenario(**scenario))
+        _Api().install(mocker)
+        suite.test_basic_read(_scenario(**scenario))
+    assert built
+    for source in built:
+        assert "streams" not in source.__dict__
+        assert "_handle_item" not in source._concurrent_source.__dict__  # noqa: SLF001

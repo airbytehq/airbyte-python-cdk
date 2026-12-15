@@ -16,10 +16,13 @@ from jsonschema.exceptions import ValidationError
 from pydantic.v1 import BaseModel, Field
 from referencing import Registry, Resource
 from referencing._core import Resolver  # used for type hints
+from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT7
 
 from airbyte_cdk.models import ConnectorSpecification, FailureType
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
+
+NO_EXTERNAL_SCHEMA_RETRIEVAL = Registry()
 
 
 class JsonFileLoader:
@@ -75,7 +78,7 @@ def get_ref_resolver_registry(schema: dict[str, Any]) -> Registry:
     )
     return cast(  # Mypy has a hard time detecting this return type.
         "Registry",
-        Registry().with_resource(
+        NO_EXTERNAL_SCHEMA_RETRIEVAL.with_resource(
             uri="",
             resource=resource,
         ),
@@ -197,7 +200,14 @@ def check_config_against_spec_or_exit(
     """
     spec_schema = spec.connectionSpecification
     try:
-        validate(instance=config, schema=spec_schema)
+        validate(instance=config, schema=spec_schema, registry=NO_EXTERNAL_SCHEMA_RETRIEVAL)
+    except Unresolvable:
+        message = "Config validation error: Use only references to schemas defined in the connector specification."
+        raise AirbyteTracedException(
+            message=message,
+            internal_message=message,
+            failure_type=FailureType.config_error,
+        ) from None
     except ValidationError as validation_error:
         raise AirbyteTracedException(
             message="Config validation error: " + validation_error.message,

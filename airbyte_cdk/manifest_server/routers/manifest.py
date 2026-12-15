@@ -1,10 +1,14 @@
 import hashlib
+import json
+import logging
+import uuid
 from dataclasses import asdict
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Annotated, Any, Callable, Dict, List, Mapping, Optional
 
 import jsonschema
+import pydantic
 from airbyte_protocol_dataclasses.models import AirbyteStateMessage, ConfiguredAirbyteCatalog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
 from airbyte_cdk.models import AirbyteStateMessageSerializer
 from airbyte_cdk.sources.declarative.concurrent_declarative_source import (
@@ -15,6 +19,7 @@ from airbyte_cdk.sources.declarative.parsers.custom_code_compiler import (
     INJECTED_COMPONENTS_PY_CHECKSUMS,
 )
 from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
+from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 from ..api_models import (
     CheckRequest,
@@ -31,8 +36,59 @@ from ..api_models import (
 )
 from ..command_processor.processor import ManifestCommandProcessor
 from ..command_processor.utils import build_catalog, build_source
+from ..execution import run_operation
 from ..helpers.auth import verify_jwt_token
-from ..helpers.tracing import apply_trace_tags_from_context
+from ..helpers.security_events import (
+    WorkerOperation,
+    bind_request_operation,
+    normalize_builder_request_id,
+)
+from ..helpers.tracing import with_request_context
+
+logger = logging.getLogger("airbyte.manifest-server")
+
+BuilderRequestIdHeaderValues = Annotated[
+    list[str] | None,
+    pydantic.WithJsonSchema({"type": "string", "format": "uuid"}),
+    Header(
+        alias="X-Airbyte-Builder-Request-Id",
+        description="Internal correlation ID. Only a single UUIDv4 value is accepted.",
+    ),
+]
+_CLIENT_FACING_EXCEPTIONS = (
+    jsonschema.exceptions.ValidationError,
+    pydantic.ValidationError,
+    ValueError,
+)
+_INTERNAL_VALUE_ERRORS = (json.JSONDecodeError, UnicodeError)
+
+
+def _parse_builder_request_id(header_values: list[str] | None) -> str | None:
+    if header_values is None or len(header_values) != 1:
+        return None
+    return normalize_builder_request_id(header_values[0])
+
+
+def _error_detail(action: str, exc: Exception) -> str:
+    """
+    Build the HTTP error detail for a failed request.
+
+    Manifest validation errors, value errors and the user-facing message of an
+    AirbyteTracedException describe the user's own manifest or config, so they are returned.
+    Any other exception (file system, network, attribute or key errors, ...) can carry details
+    of the server itself, so it is logged with an error id and only the id is returned.
+    """
+    if isinstance(exc, AirbyteTracedException):
+        if exc.message:
+            return filter_secrets(f"{action}: {exc.message}")
+    elif isinstance(exc, _CLIENT_FACING_EXCEPTIONS) and not isinstance(exc, _INTERNAL_VALUE_ERRORS):
+        return filter_secrets(f"{action}: {exc}")
+
+    error_id = uuid.uuid4().hex
+    logger.error(
+        filter_secrets(f"{action} (error id {error_id}): {type(exc).__name__}: {exc}"), exc_info=exc
+    )
+    return f"{action}: an internal error occurred (error id {error_id}). The details are in the manifest server logs."
 
 
 def safe_build_source(
@@ -63,6 +119,12 @@ router = APIRouter(
     prefix="/manifest",
     tags=["manifest"],
     dependencies=[Depends(verify_jwt_token)],
+    responses={
+        401: {"description": "Unauthorized - Bearer token missing or invalid"},
+        503: {
+            "description": "Service Unavailable - Manifest server authentication is not configured"
+        },
+    },
 )
 
 
@@ -73,17 +135,25 @@ router = APIRouter(
         400: {"description": "Bad Request - Error processing request", "model": ErrorResponse}
     },
 )
-def test_read(request: StreamTestReadRequest) -> StreamReadResponse:
+@with_request_context
+def test_read(
+    request: StreamTestReadRequest,
+    builder_request_id_values: BuilderRequestIdHeaderValues = None,
+) -> StreamReadResponse:
+    """Test reading from a specific stream in the manifest."""
+    return run_operation(
+        "test_read",
+        request,
+        StreamReadResponse,
+        builder_request_id=_parse_builder_request_id(builder_request_id_values),
+    )
+
+
+@with_request_context
+def _test_read(request: StreamTestReadRequest) -> StreamReadResponse:
     """
     Test reading from a specific stream in the manifest.
     """
-    # Apply trace tags from context if provided
-    if request.context:
-        apply_trace_tags_from_context(
-            workspace_id=request.context.workspace_id,
-            project_id=request.context.project_id,
-        )
-
     config_dict = request.config.model_dump()
 
     catalog = build_catalog(request.stream_name)
@@ -128,9 +198,7 @@ def test_read(request: StreamTestReadRequest) -> StreamReadResponse:
         )
         return StreamReadResponse.model_validate(asdict(cdk_result))
     except Exception as exc:
-        # Filter secrets from error message before returning to client
-        sanitized_message = filter_secrets(f"Error reading stream: {str(exc)}")
-        raise HTTPException(status_code=400, detail=sanitized_message)
+        raise HTTPException(status_code=400, detail=_error_detail("Error reading stream", exc))
 
 
 @router.post(
@@ -140,24 +208,22 @@ def test_read(request: StreamTestReadRequest) -> StreamReadResponse:
         400: {"description": "Bad Request - Error processing request", "model": ErrorResponse}
     },
 )
+@with_request_context
 def check(request: CheckRequest) -> CheckResponse:
-    """Check configuration against a manifest"""
-    # Apply trace tags from context if provided
-    if request.context:
-        apply_trace_tags_from_context(
-            workspace_id=request.context.workspace_id,
-            project_id=request.context.project_id,
-        )
+    """Check configuration against a manifest."""
+    return run_operation("check", request, CheckResponse)
 
+
+@with_request_context
+def _check(request: CheckRequest) -> CheckResponse:
+    """Check configuration against a manifest"""
     try:
         source = safe_build_source(request.manifest.model_dump(), request.config.model_dump())
         runner = ManifestCommandProcessor(source)
         success, message = runner.check_connection(request.config.model_dump())
         return CheckResponse(success=success, message=message)
     except Exception as exc:
-        # Filter secrets from error message before returning to client
-        sanitized_message = filter_secrets(f"Error checking connection: {str(exc)}")
-        raise HTTPException(status_code=400, detail=sanitized_message)
+        raise HTTPException(status_code=400, detail=_error_detail("Error checking connection", exc))
 
 
 @router.post(
@@ -167,15 +233,15 @@ def check(request: CheckRequest) -> CheckResponse:
         400: {"description": "Bad Request - Error processing request", "model": ErrorResponse}
     },
 )
+@with_request_context
 def discover(request: DiscoverRequest) -> DiscoverResponse:
-    """Discover streams from a manifest"""
-    # Apply trace tags from context if provided
-    if request.context:
-        apply_trace_tags_from_context(
-            workspace_id=request.context.workspace_id,
-            project_id=request.context.project_id,
-        )
+    """Discover streams from a manifest."""
+    return run_operation("discover", request, DiscoverResponse)
 
+
+@with_request_context
+def _discover(request: DiscoverRequest) -> DiscoverResponse:
+    """Discover streams from a manifest"""
     try:
         source = safe_build_source(request.manifest.model_dump(), request.config.model_dump())
         runner = ManifestCommandProcessor(source)
@@ -189,9 +255,7 @@ def discover(request: DiscoverRequest) -> DiscoverResponse:
         # Re-raise HTTPExceptions as-is (like the catalog None check above)
         raise
     except Exception as exc:
-        # Filter secrets from error message before returning to client
-        sanitized_message = filter_secrets(f"Error discovering streams: {str(exc)}")
-        raise HTTPException(status_code=400, detail=sanitized_message)
+        raise HTTPException(status_code=400, detail=_error_detail("Error discovering streams", exc))
 
 
 @router.post(
@@ -201,22 +265,19 @@ def discover(request: DiscoverRequest) -> DiscoverResponse:
         400: {"description": "Bad Request - Error processing request", "model": ErrorResponse}
     },
 )
-def resolve(request: ResolveRequest) -> ManifestResponse:
+@with_request_context
+def resolve(
+    request: ResolveRequest, builder_request_id_values: BuilderRequestIdHeaderValues = None
+) -> ManifestResponse:
     """Resolve a manifest to its final configuration."""
-    # Apply trace tags from context if provided
-    if request.context:
-        apply_trace_tags_from_context(
-            workspace_id=request.context.workspace_id,
-            project_id=request.context.project_id,
-        )
-
-    try:
-        source = safe_build_source(request.manifest.model_dump(), {})
-        return ManifestResponse(manifest=Manifest(**source.resolved_manifest))
-    except Exception as exc:
-        # Filter secrets from error message before returning to client
-        sanitized_message = filter_secrets(f"Error resolving manifest: {str(exc)}")
-        raise HTTPException(status_code=400, detail=sanitized_message)
+    with bind_request_operation("resolve", _parse_builder_request_id(builder_request_id_values)):
+        try:
+            source = safe_build_source(request.manifest.model_dump(), {})
+            return ManifestResponse(manifest=Manifest(**source.resolved_manifest))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400, detail=_error_detail("Error resolving manifest", exc)
+            )
 
 
 @router.post(
@@ -226,19 +287,26 @@ def resolve(request: ResolveRequest) -> ManifestResponse:
         400: {"description": "Bad Request - Error processing request", "model": ErrorResponse}
     },
 )
-def full_resolve(request: FullResolveRequest) -> ManifestResponse:
+@with_request_context
+def full_resolve(
+    request: FullResolveRequest,
+    builder_request_id_values: BuilderRequestIdHeaderValues = None,
+) -> ManifestResponse:
     """
     Fully resolve a manifest, including dynamic streams.
 
     This is a similar operation to resolve, but has an extra step which generates streams from dynamic stream templates if the manifest contains any. This is used when a user clicks the generate streams button on a stream template in the Builder UI
     """
-    # Apply trace tags from context if provided
-    if request.context:
-        apply_trace_tags_from_context(
-            workspace_id=request.context.workspace_id,
-            project_id=request.context.project_id,
-        )
+    return run_operation(
+        "full_resolve",
+        request,
+        ManifestResponse,
+        builder_request_id=_parse_builder_request_id(builder_request_id_values),
+    )
 
+
+@with_request_context
+def _full_resolve(request: FullResolveRequest) -> ManifestResponse:
     try:
         source = safe_build_source(request.manifest.model_dump(), request.config.model_dump())
         manifest = {**source.resolved_manifest}
@@ -259,6 +327,17 @@ def full_resolve(request: FullResolveRequest) -> ManifestResponse:
         manifest["streams"] = streams
         return ManifestResponse(manifest=Manifest(**manifest))
     except Exception as exc:
-        # Filter secrets from error message before returning to client
-        sanitized_message = filter_secrets(f"Error full resolving manifest: {str(exc)}")
-        raise HTTPException(status_code=400, detail=sanitized_message)
+        raise HTTPException(
+            status_code=400, detail=_error_detail("Error full resolving manifest", exc)
+        )
+
+
+# The worker accepts only these predefined operations and validates all operation inputs.
+WORKER_OPERATIONS: dict[
+    WorkerOperation, tuple[type[pydantic.BaseModel], Callable[[Any], pydantic.BaseModel]]
+] = {
+    "test_read": (StreamTestReadRequest, _test_read),
+    "check": (CheckRequest, _check),
+    "discover": (DiscoverRequest, _discover),
+    "full_resolve": (FullResolveRequest, _full_resolve),
+}

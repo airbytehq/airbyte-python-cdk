@@ -26,6 +26,7 @@ from airbyte_cdk.sources.message import MessageRepository, NoopMessageRepository
 from airbyte_cdk.sources.streams.call_rate import APIBudget
 from airbyte_cdk.sources.streams.http import HttpClient
 from airbyte_cdk.sources.streams.http.error_handlers import ErrorHandler
+from airbyte_cdk.sources.streams.http.http_client import HttpRetryBudget
 from airbyte_cdk.sources.types import Config, EmptyString, StreamSlice, StreamState
 from airbyte_cdk.utils.mapping_helpers import (
     combine_mappings,
@@ -69,9 +70,11 @@ class HttpRequester(Requester):
     connect_timeout_in_seconds: Optional[float] = None
     read_timeout_in_seconds: Optional[float] = None
     use_tcp_keepalive: bool = False
+    request_deadline: Optional[float] = None
     _exit_on_rate_limit: bool = False
     stream_response: bool = False
     decoder: Decoder = field(default_factory=lambda: JsonDecoder(parameters={}))
+    restrict_redirects_to_same_origin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self, parameters: Mapping[str, Any]) -> None:
         self._url = InterpolatedString.create(
@@ -124,6 +127,8 @@ class HttpRequester(Requester):
                 else None
             ),
             use_tcp_keepalive=self.use_tcp_keepalive,
+            deadline=self.request_deadline,
+            restrict_redirects_to_same_origin=self.restrict_redirects_to_same_origin,
         )
 
     @property
@@ -464,6 +469,10 @@ class HttpRequester(Requester):
         request_body_data: Optional[Union[Mapping[str, Any], str]] = None,
         request_body_json: Optional[Mapping[str, Any]] = None,
         log_formatter: Optional[Callable[[requests.Response], Any]] = None,
+        *,
+        stream_response: Optional[bool] = None,
+        bypass_cache: bool = False,
+        retry_budget: Optional[HttpRetryBudget] = None,
     ) -> Optional[requests.Response]:
         request, response = self._http_client.send_request(
             http_method=self.get_method().value,
@@ -473,7 +482,9 @@ class HttpRequester(Requester):
                 stream_slice=stream_slice,
                 next_page_token=next_page_token,
             ),
-            request_kwargs={"stream": self.stream_response},
+            request_kwargs={
+                "stream": self.stream_response if stream_response is None else stream_response
+            },
             headers=self._request_headers(
                 stream_state, stream_slice, next_page_token, request_headers
             ),
@@ -489,6 +500,8 @@ class HttpRequester(Requester):
             dedupe_query_params=True,
             log_formatter=log_formatter,
             exit_on_rate_limit=self._exit_on_rate_limit,
+            bypass_cache=bypass_cache,
+            retry_budget=retry_budget,
         )
 
         return response

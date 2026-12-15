@@ -2,8 +2,7 @@
 
 Airbyte employees: SDM's base image (the `python-connector-base` pin in the root `Dockerfile`) has
 its own lifecycle, and merging a bump to it does not publish anything — the new SDM image ships
-with the next CDK release described below. See the internal runbook
-[Connector base images](https://internal.airbyte.ai/docs/internal-docs/teams/apis/data-replication/runbooks/connector-base-images).
+with the next CDK release described below. See the Connector base images internal runbook.
 
 ## Publishing stable releases of the CDK and SDM
 
@@ -13,25 +12,32 @@ A few seconds after any PR is merged to `main` , a release draft will be created
 2. Optionally change the version if you want a minor or major release version. When changing the version, you should modify both the tag name and the release title so the two match. The format for release tags is `vX.Y.Z` and GitHub will prevent you from creating the tag if you forget the “v” prefix.
 3. Optionally tweak the text in the release notes - for instance to call out contributors, to make a specific change more intuitive for readers to understand, or to move updates into a different category than they were assigned by default. (Note: You can also do this retroactively after publishing the release.)
 4. Publish the release by pressing the “Publish release” button.
+5. Ask a member of `dev-apis` other than yourself to approve the publish steps in the workflow run. Nothing is published to PyPI or Docker Hub until then.
 
 _Note:_
 
 - _Only maintainers can see release drafts. Non-maintainers will only see published releases._
 - If you create a tag on accident that you need to remove, contact a maintainer to delete the tag and the release.
-- You can monitor the PyPI release process here in the GitHub Actions view: https://github.com/airbytehq/airbyte-python-cdk/actions/workflows/pypi_publish.yml
+- You can monitor the PyPI release process here in the GitHub Actions view: https://github.com/airbytehq/airbyte-python-cdk/actions/workflows/publish.yml
 
 - **_[▶️ Loom Walkthrough](https://www.loom.com/share/ceddbbfc625141e382fd41c4f609dc51?sid=78e13ef7-16c8-478a-af47-4978b3ff3fad)_**
 
 ## Publishing Pre-Release Versions of the CDK and/or SDM (Internal)
 
-This process is slightly different from the above, since we don't necessarily want public release notes to be published for internal testing releases. The same underlying workflow will be run, but we'll kick it off directly:
+This process is slightly different from the above, since we don't necessarily want public release notes to be published for internal testing releases. The same underlying workflow will be run, but we'll kick it off directly. It always runs the workflow from `main` and builds your PR's latest commit.
 
-1. Navigate to the "Publish CDK" workflow in GitHub Actions.
-2. Select your dev branch (or `main`) from the "Use workflow from" dropdown.
-3. Leave the version number blank, allowing the CI workflow to pick a version number
-   using [Dunamai](https://dunamai.readthedocs.io).
-4. Select from the other options and click "Run workflow".
-5. Monitor the workflow to ensure the process has succeeded. You will see the
+The easiest way is to comment `/prerelease` on your PR. Once the build passes, the workflow posts the run link to #dev-connectors-extensibility-releases, and a member of `dev-apis` approves the publish steps in the workflow run. Nothing is published to PyPI or Docker Hub until then.
+
+To start it by hand instead:
+
+1. Navigate to the "CDK Publish" workflow in GitHub Actions.
+2. Keep `main` in the "Use workflow from" dropdown. Runs started from other branches are refused.
+3. Enter your PR number in `pr`, or leave it blank to build `main`.
+4. Leave the version number blank, allowing the CI workflow to pick a version number
+   using [Dunamai](https://dunamai.readthedocs.io). A run with both `pr` and a version is refused.
+5. Select from the other options and click "Run workflow".
+6. Ask a member of `dev-apis` other than yourself to approve the publish steps in the workflow run.
+7. Monitor the workflow to ensure the process has succeeded. You will see the
    version number in the GitHub Actions job output and in GitHub Environments view.
 
 ## Understanding and Debugging Builder and SDM Releases

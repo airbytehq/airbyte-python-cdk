@@ -32,6 +32,8 @@ manifest-server start --port 8080
 python -m airbyte_cdk.manifest_server.cli.run start
 ```
 
+The `/v1/manifest/*` routes reject every request until authentication is configured (see [Authentication](#authentication)). For local development without tokens, start the server with `AIRBYTE_MANIFEST_SERVER_ALLOW_UNAUTHENTICATED=true`.
+
 The server will start on `http://localhost:8000` by default.
 
 ## API Endpoints
@@ -66,6 +68,60 @@ Fully resolve a manifest including dynamic streams.
 
 **POST** - Generates dynamic streams up to specified limits and includes them in the resolved manifest.
 
+## Cloud outbound-request protection
+
+When `AIRBYTE_EDITION` or the legacy `DEPLOYMENT_MODE` is `cloud`, the server
+installs its outbound Requests filter during application startup. It rejects
+non-HTTPS URLs, non-global IP addresses, configured destination suffixes, and
+the exact Airbyte public service names maintained in the CDK. It also rejects
+the known public DNS-rebinding services `1u.ms`, `nip.io`, and `sslip.io`. It
+normalizes IDNA and trailing dots, checks CNAME targets through a TTL-aware DNS
+cache, and rechecks every Requests redirect. A hostname not already in that
+cache adds a CNAME lookup before connection setup.
+
+For each request, the filter resolves and validates every candidate address,
+then directs urllib3 to connect only to one of those validated numeric
+addresses. The original hostname remains in place for TLS SNI and certificate
+verification. This per-request address pinning prevents a later DNS answer from
+changing the connection target after validation.
+
+Deployments can add comma-separated destinations without replacing the built-in
+manifest-server policy:
+
+- `AIRBYTE_SSRF_DENY_HOSTS`: exact hostnames.
+- `AIRBYTE_SSRF_DENY_HOST_SUFFIXES`: suffix apexes, matched on DNS-label boundaries.
+- `AIRBYTE_SSRF_DENY_CIDRS`: IPv4 or IPv6 networks. Invalid values fail server startup.
+
+Blocking known rebinding services is defense in depth, not the generic control:
+an attacker can operate the same behavior on another domain. Address pinning is
+the generic DNS-rebinding defense for Requests traffic. Pair it with network
+egress policy or a validating egress proxy to cover other HTTP libraries and raw
+sockets.
+
+## Request context and log correlation
+
+All five manifest endpoints accept an optional `context` object. Alongside
+`workspace_id` and `project_id`, you can provide `request_id` and `connector_name`
+to correlate server logs and Datadog span tags:
+
+```json
+{"context": {"request_id": "abc", "connector_name": "source-foo"}}
+```
+
+Each new field accepts 1–128 characters: letters, digits, `.`, `_`, `:`, `/`, and
+`-`. Omit a field or set it to `null` to leave it unset. Empty or invalid values
+return HTTP 422. Logs emitted in the request's execution context include the
+fields that are set, for example:
+
+```text
+[request_id=abc connector_name=source-foo] Check succeeded
+```
+
+API responses are unchanged; the prefix appears only in server stdout. Logs
+without request context are unchanged. Worker-thread logs from concurrent
+partition reads in `test_read` (such as HTTP error/retry lines) and uvicorn
+access/traceback lines are not prefixed.
+
 ## Custom Components
 
 The manifest server supports custom Python components, but this feature is **disabled by default** for security reasons.
@@ -80,15 +136,18 @@ export AIRBYTE_ENABLE_UNSAFE_CODE=true
 
 ## Authentication
 
-The manifest server supports optional JWT bearer token authentication:
+The manifest server requires JWT bearer token authentication by default:
 
 ### Configuration
 
 Set the environment variable to enable authentication:
 
 ```bash
-export AB_JWT_SIGNATURE_SECRET="your-jwt-secret-key"
+export AB_MANIFEST_SERVER_JWT_SIGNATURE_SECRET="a-key-only-the-manifest-server-and-its-callers-hold"
 ```
+
+`AB_JWT_SIGNATURE_SECRET`, the key shared by Airbyte services, is used when
+`AB_MANIFEST_SERVER_JWT_SIGNATURE_SECRET` is not set.
 
 ### Usage
 
@@ -101,8 +160,9 @@ curl -H "Authorization: Bearer <your-jwt-token>" \
 
 ### Behavior
 
-- **Without `AB_JWT_SIGNATURE_SECRET`**: All requests pass through
-- **With `AB_JWT_SIGNATURE_SECRET`**: Requires valid JWT bearer token using HS256 algorithm
+- **Without a signing key**: All `/v1/manifest/*` requests are rejected with `503`. `/health` and `/capabilities` stay open, so liveness and readiness probes do not catch a missing key
+- **Without a signing key and with `AIRBYTE_MANIFEST_SERVER_ALLOW_UNAUTHENTICATED=true`**: All `/v1/manifest/*` requests pass through (local development only)
+- **With a signing key**: Requires a valid HS256 JWT bearer token with an `exp` claim. A token whose `aud` claim does not include `airbyte-manifest-server` is rejected. Set `AB_MANIFEST_SERVER_JWT_REQUIRE_AUDIENCE=true` to also reject tokens without an `aud` claim. The key is used exactly as set, including any surrounding whitespace.
 
 ## OpenAPI Specification
 
@@ -176,3 +236,19 @@ This requires the `ddtrace` dependency, which is included in the `manifest-serve
 DD_ENABLED=true manifest-server start
 ```
 
+## Manifest operation limits
+
+Manifest Server runs test reads, checks, discovery, and full manifest resolution in
+supervised processes. The server stops expired operations, reaps their workers, and
+removes their temporary files. Configure the limits before starting the server.
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `AIRBYTE_MANIFEST_SERVER_OPERATION_TIMEOUT_SECONDS` | 295 | Maximum execution time for a manifest operation, in seconds. |
+| `AIRBYTE_MANIFEST_SERVER_CHECK_TIMEOUT_SECONDS` | 55 | Execution time for connection checks, capped by the operation timeout. |
+| `AIRBYTE_MANIFEST_SERVER_MAX_ACTIVE_OPERATIONS` | 4 | Maximum active manifest operations per server process. |
+
+The server returns HTTP 503 with `Retry-After` when every slot is busy. Set the
+execution time below the caller's timeout to leave time for cleanup and the
+response. Input and result messages between the server and a worker are limited
+to 32 MiB.
