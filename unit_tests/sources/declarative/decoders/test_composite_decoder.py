@@ -544,7 +544,7 @@ def test_json_items_parser_composes_with_gzip(requests_mock) -> None:
 def test_json_items_parser_yields_floats_not_decimals(requests_mock) -> None:
     """Non-integer numbers must be parsed as float (not Decimal) so downstream JSON
     serialization (orjson) does not fail on Decimal values."""
-    import orjson
+    import meteorjson as orjson
 
     payload = {"data": [{"ratio": 0.5, "rank": 3, "amount": 0.0000}]}
     requests_mock.register_uri(

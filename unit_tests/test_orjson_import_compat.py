@@ -5,7 +5,9 @@ import meteorjson
 
 
 def test_import_orjson_resolves_to_meteorjson():
-    # Connector code imports `orjson` without declaring it. The `orjson` extra of `meteorjson` keeps that import working.
+    # Connector code imports `orjson` without declaring it, in two forms. The `orjson` extra of `meteorjson` keeps both working.
     import orjson
+    from orjson import orjson as orjson_extension
 
     assert orjson is meteorjson
+    assert orjson_extension.dumps is meteorjson.dumps
