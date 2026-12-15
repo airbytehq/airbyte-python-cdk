@@ -19,7 +19,7 @@ from typing import (
     Set,
 )
 
-import orjson
+import meteorjson as orjson
 from airbyte_protocol_dataclasses.models import AirbyteStreamStatus, Level, StreamDescriptor
 from jsonschema.exceptions import ValidationError, best_match
 from jsonschema.validators import validator_for

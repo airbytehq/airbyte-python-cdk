@@ -26,7 +26,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, List, Literal, Optional, Union, final, overload
 
-import orjson
+import meteorjson as orjson
 from pydantic import ValidationError as V2ValidationError
 from serpyco_rs import SchemaValidationError
 

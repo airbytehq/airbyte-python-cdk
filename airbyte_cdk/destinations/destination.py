@@ -9,7 +9,7 @@ import sys
 from abc import ABC, abstractmethod
 from typing import Any, Iterable, List, Mapping
 
-import orjson
+import meteorjson as orjson
 import requests
 
 from airbyte_cdk.connector import Connector

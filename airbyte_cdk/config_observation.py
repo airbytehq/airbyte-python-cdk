@@ -10,7 +10,7 @@ import time
 from copy import copy
 from typing import Any, List, MutableMapping
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.models import (
     AirbyteControlConnectorConfigMessage,

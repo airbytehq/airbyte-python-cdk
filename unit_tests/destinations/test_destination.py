@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Union
 from unittest.mock import ANY
 
-import orjson
+import meteorjson as orjson
 import pytest
 import requests
 from requests import Session

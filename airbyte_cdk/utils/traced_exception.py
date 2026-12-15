@@ -5,7 +5,7 @@ import time
 import traceback
 from typing import Any, Optional
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.models import (
     AirbyteConnectionStatus,
