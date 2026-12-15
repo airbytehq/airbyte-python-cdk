@@ -150,7 +150,20 @@ class AbstractFileBasedStreamReader(ABC):
     def file_matches_globs(file: RemoteFile, globs: List[str]) -> bool:
         # Use the GLOBSTAR flag to enable recursive ** matching
         # (https://facelessuser.github.io/wcmatch/wcmatch/#globstar)
-        return any(globmatch(file.uri, g, flags=GLOBSTAR) for g in globs)
+        return any(
+            globmatch(file.uri, AbstractFileBasedStreamReader._normalize_glob(g), flags=GLOBSTAR)
+            for g in globs
+        )
+
+    @staticmethod
+    def _normalize_glob(glob: str) -> str:
+        """
+        Remove the trailing slash after a final `**` segment, so that `data/**/` selects the same files as `data/**`.
+
+        Since wcmatch 12.0, a glob that ends in `**/` matches only directories, so it selects no files.
+        """
+        stripped = glob.rstrip("/")
+        return stripped if stripped == "**" or stripped.endswith("/**") else glob
 
     @staticmethod
     def get_prefixes_from_globs(globs: List[str]) -> Set[str]:
