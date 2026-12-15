@@ -121,11 +121,11 @@ class AbstractFileBasedStreamReader(ABC):
             except ValueError:
                 # ab_datetime_parse may return a timezone-aware datetime (e.g. for inputs
                 # like "2025-01-01T00:00:00+05:30"). We convert to UTC first so the offset
-                # is applied correctly, then strip tzinfo to produce a naive UTC datetime
-                # compatible with RemoteFile.last_modified comparisons.
-                return (
-                    ab_datetime_parse(start_date_str).astimezone(timezone.utc).replace(tzinfo=None)
-                )
+                # is applied correctly, then build a naive UTC datetime compatible with
+                # RemoteFile.last_modified comparisons. `.replace(tzinfo=None)` is not enough:
+                # on Python 3.12.11+ and 3.13+ it returns an AirbyteDateTime that is still in UTC.
+                utc_start_date = ab_datetime_parse(start_date_str).astimezone(timezone.utc)
+                return datetime.combine(utc_start_date.date(), utc_start_date.time())
 
     def filter_files_by_globs_and_start_date(
         self, files: List[RemoteFile], globs: List[str]
