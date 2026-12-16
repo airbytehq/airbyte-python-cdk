@@ -571,19 +571,19 @@ def test_invalid_command(entrypoint: AirbyteEntrypoint, config_mock):
             id="test_case_insensitive_cloud_environment_variable",
         ),
         pytest.param(
-            "OSS", "https://airbyte.com", None, id="test_oss_public_endpoint_is_successful"
+            "COMMUNITY", "https://airbyte.com", None, id="test_oss_public_endpoint_is_successful"
         ),
         pytest.param(
-            "OSS", "https://192.168.27.30", None, id="test_oss_private_endpoint_is_successful"
+            "COMMUNITY", "https://192.168.27.30", None, id="test_oss_private_endpoint_is_successful"
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "https://localhost:8080/api/v1/cast",
             None,
             id="test_oss_private_endpoint_is_successful",
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "http://past.lives.net/api/v1/inyun",
             None,
             id="test_oss_unsecured_endpoint_is_successful",
@@ -591,9 +591,8 @@ def test_invalid_command(entrypoint: AirbyteEntrypoint, config_mock):
     ],
 )
 @patch.object(requests.Session, "send", lambda self, request, **kwargs: requests.Response())
-@pytest.mark.parametrize("env_var", ["DEPLOYMENT_MODE", "AIRBYTE_EDITION"])
-def test_filter_internal_requests(env_var, deployment_mode, url, expected_error):
-    with mock.patch.dict(os.environ, {env_var: deployment_mode}, clear=False):
+def test_filter_internal_requests(deployment_mode, url, expected_error):
+    with mock.patch.dict(os.environ, {"AIRBYTE_EDITION": deployment_mode}, clear=False):
         AirbyteEntrypoint(source=MockSource())
 
         session = requests.Session()
@@ -1291,7 +1290,7 @@ def test_internal_request_filter_checks_each_request_once_across_entrypoints(mon
     monkeypatch.setattr(requests.Session, "send", requests.Session.send)
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_adapter_send)
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
-    monkeypatch.setenv("DEPLOYMENT_MODE", "cloud")
+    monkeypatch.setenv("AIRBYTE_EDITION", "cloud")
 
     AirbyteEntrypoint(source=MockSource())
     AirbyteEntrypoint(source=MockSource())

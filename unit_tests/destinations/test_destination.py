@@ -69,6 +69,7 @@ _FILTER_ENV_VARS = (
 def reset_process_filter(monkeypatch):
     for var in _FILTER_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AIRBYTE_EDITION", "COMMUNITY")
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
     monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
     _reset_request_filter_policy_for_testing()
@@ -454,7 +455,7 @@ def _addrinfo(ip: str, port: int = 443) -> list[tuple[int, int, int, str, tuple[
 class TestOutboundRequestFilter:
     @pytest.mark.parametrize(
         ("env_var", "env_val"),
-        [("DEPLOYMENT_MODE", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
+        [("AIRBYTE_EDITION", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
     )
     @pytest.mark.parametrize("command", ["spec", "check", "write"])
     def test_cloud_installs_filter_for_every_command(
@@ -536,7 +537,7 @@ class TestOutboundRequestFilter:
 
     @pytest.mark.parametrize(
         ("env_var", "env_val"),
-        [("DEPLOYMENT_MODE", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
+        [("AIRBYTE_EDITION", "CLOUD"), ("AIRBYTE_EDITION", "cloud")],
     )
     def test_cloud_check_refuses_loopback_address_before_connecting(
         self,
@@ -568,7 +569,7 @@ class TestOutboundRequestFilter:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
             return_value=_addrinfo("169.254.169.254"),
@@ -594,7 +595,7 @@ class TestOutboundRequestFilter:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
             return_value=_addrinfo("8.8.8.8", 80),
@@ -624,7 +625,7 @@ class TestOutboundRequestFilter:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOSTS", "denied.example")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
@@ -750,7 +751,7 @@ class TestOutboundRequestFilter:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         monkeypatch.setenv("AIRBYTE_SSRF_DENY_HOSTS", "abcd1234.example")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
@@ -781,7 +782,7 @@ class TestOutboundRequestFilter:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example:8443")
         mocker.patch(
             "airbyte_cdk.utils.outbound_request_filter.socket.getaddrinfo",
@@ -819,7 +820,7 @@ class TestOutboundRequestFilter:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setenv("DEPLOYMENT_MODE", "CLOUD")
+        monkeypatch.setenv("AIRBYTE_EDITION", "CLOUD")
         if proxy is not None:
             monkeypatch.setenv("HTTPS_PROXY", proxy)
         mocker.patch(

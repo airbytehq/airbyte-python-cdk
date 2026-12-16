@@ -14,13 +14,9 @@ from airbyte_cdk.utils import AirbyteTracedException, is_airbyte_cloud, is_cloud
 @pytest.mark.parametrize(
     "env, expected",
     [
-        pytest.param({}, False, id="neither_set"),
         pytest.param({"AIRBYTE_EDITION": "cloud"}, True, id="edition_lowercase"),
         pytest.param({"AIRBYTE_EDITION": "CLOUD"}, True, id="edition_uppercase"),
         pytest.param({"AIRBYTE_EDITION": "community"}, False, id="edition_community"),
-        pytest.param({"DEPLOYMENT_MODE": "CLOUD"}, True, id="deployment_mode_uppercase"),
-        pytest.param({"DEPLOYMENT_MODE": "cloud"}, True, id="deployment_mode_lowercase"),
-        pytest.param({"DEPLOYMENT_MODE": "OSS"}, False, id="deployment_mode_oss"),
         pytest.param(
             {"AIRBYTE_EDITION": "CLOUD", "DEPLOYMENT_MODE": "CLOUD"}, True, id="both_cloud"
         ),
@@ -29,9 +25,15 @@ from airbyte_cdk.utils import AirbyteTracedException, is_airbyte_cloud, is_cloud
         ),
     ],
 )
-def test_is_cloud_environment(env, expected):
+def test_is_cloud_environment(env: dict[str, str], expected: bool) -> None:
     with mock.patch.dict(os.environ, env, clear=True):
         assert is_cloud_environment() is expected
+
+
+def test_is_cloud_environment_rejects_legacy_only() -> None:
+    with mock.patch.dict(os.environ, {"DEPLOYMENT_MODE": "CLOUD"}, clear=True):
+        with pytest.raises(AirbyteTracedException, match="AIRBYTE_EDITION must be set"):
+            is_cloud_environment()
 
 
 @pytest.mark.parametrize(

@@ -1414,10 +1414,16 @@ def test_read_source_single_page_single_slice(mock_http_stream):
             id="test_cloud_read_with_invalid_url_endpoint",
         ),
         pytest.param(
-            "OSS", "https://airbyte.com/api/v1/", None, id="test_oss_read_with_public_endpoint"
+            "COMMUNITY",
+            "https://airbyte.com/api/v1/",
+            None,
+            id="test_oss_read_with_public_endpoint",
         ),
         pytest.param(
-            "OSS", "https://10.0.27.27/api/v1/", None, id="test_oss_read_with_private_endpoint"
+            "COMMUNITY",
+            "https://10.0.27.27/api/v1/",
+            None,
+            id="test_oss_read_with_private_endpoint",
         ),
     ],
 )
@@ -1450,7 +1456,7 @@ def test_handle_read_external_requests(deployment_mode, url_base, expected_error
 
     source = create_source(config=config, limits=limits, catalog=catalog, state=None)
 
-    with mock.patch.dict(os.environ, {"DEPLOYMENT_MODE": deployment_mode}, clear=False):
+    with mock.patch.dict(os.environ, {"AIRBYTE_EDITION": deployment_mode}, clear=False):
         output_data = read_stream(
             source, config, catalog, _A_PER_PARTITION_STATE, limits
         ).record.data
@@ -1494,13 +1500,13 @@ def test_handle_read_external_requests(deployment_mode, url_base, expected_error
             id="test_cloud_read_with_invalid_url_endpoint",
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "https://airbyte.com/tokens/bearer",
             None,
             id="test_oss_read_with_public_endpoint",
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "https://10.0.27.27/tokens/bearer",
             None,
             id="test_oss_read_with_private_endpoint",
@@ -1546,7 +1552,7 @@ def test_handle_read_external_oauth_request(deployment_mode, token_url, expected
 
     source = create_source(config=config, limits=limits, catalog=catalog, state=None)
 
-    with mock.patch.dict(os.environ, {"DEPLOYMENT_MODE": deployment_mode}, clear=False):
+    with mock.patch.dict(os.environ, {"AIRBYTE_EDITION": deployment_mode}, clear=False):
         output_data = read_stream(
             source, config, catalog, _A_PER_PARTITION_STATE, limits
         ).record.data
@@ -1573,7 +1579,7 @@ def test_handle_read_external_oauth_request(deployment_mode, token_url, expected
 def test_builder_http_redirects_stay_on_origin(
     requests_mock, monkeypatch, header_name: str, final_location: str, allowed: bool
 ) -> None:
-    monkeypatch.setenv("DEPLOYMENT_MODE", "OSS")
+    monkeypatch.setenv("AIRBYTE_EDITION", "COMMUNITY")
     config = copy.deepcopy(TEST_READ_CONFIG)
     config["header_value"] = "test-header-value"
     retriever = config["__injected_declarative_manifest"]["definitions"]["retriever"]

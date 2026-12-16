@@ -3,6 +3,7 @@
 #
 
 import datetime
+import os
 
 import freezegun
 import pytest
@@ -22,6 +23,7 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    os.environ.setdefault("AIRBYTE_EDITION", "COMMUNITY")
     config.addinivalue_line("markers", "slow: mark test as slow to run")
 
 
