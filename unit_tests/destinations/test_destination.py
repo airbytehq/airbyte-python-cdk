@@ -69,7 +69,6 @@ _FILTER_ENV_VARS = (
 def reset_process_filter(monkeypatch):
     for var in _FILTER_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("AIRBYTE_EDITION", "COMMUNITY")
     monkeypatch.setattr(Session, "send", _ORIGINAL_SESSION_SEND)
     monkeypatch.setattr(connection, "create_connection", _ORIGINAL_CREATE_CONNECTION)
     _reset_request_filter_policy_for_testing()

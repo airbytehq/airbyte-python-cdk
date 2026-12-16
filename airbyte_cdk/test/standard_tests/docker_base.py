@@ -292,8 +292,6 @@ user would own what it writes there, and the test could not delete the subdirect
 _SPEC_FAILURE_OUTPUT_LINES = 50
 """How many trailing lines of the connector's output a failed `spec` run reports."""
 
-_COMMUNITY_EDITION_ARGS = ("-e", "AIRBYTE_EDITION=COMMUNITY")
-
 
 def _run_spec_in_image(connector_image: str, deployment_mode: DeploymentMode) -> dict[str, Any]:
     """Run `spec` in the image as the registry publisher does, and return the raw spec object.
@@ -387,7 +385,6 @@ def _run_docker_spec(connector_image: str, *, connector_name: str) -> ConnectorS
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     connector_image,
                     "spec",
                 ],
@@ -872,7 +869,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",
@@ -940,7 +936,6 @@ class DockerConnectorTestSuite:
                 "docker",
                 "run",
                 "--rm",
-                *_COMMUNITY_EDITION_ARGS,
                 connector_image,
                 "spec",
             ],
@@ -990,7 +985,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",
@@ -1111,7 +1105,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",
@@ -1158,7 +1151,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",
@@ -1277,7 +1269,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",
@@ -1328,7 +1319,6 @@ class DockerConnectorTestSuite:
                     "docker",
                     "run",
                     "--rm",
-                    *_COMMUNITY_EDITION_ARGS,
                     *CONNECTOR_WORKDIR_ARGS,
                     "-v",
                     f"{temp_config_file}:{container_config_path}:rw",

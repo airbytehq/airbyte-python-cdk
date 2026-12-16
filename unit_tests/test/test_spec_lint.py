@@ -1319,17 +1319,6 @@ def test_docker_spec_failure_runs_spec_once_and_skips_the_check_tests(
     assert [command[-1] for command in commands if "spec" in command] == ["spec"]
 
 
-def test_image_verification_runs_spec_with_explicit_edition(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def run_docker_airbyte_command(cmd: list[str]) -> EntrypointOutput:
-        assert cmd == ["docker", "run", "--rm", "-e", "AIRBYTE_EDITION=COMMUNITY", "image", "spec"]
-        return _output(_spec_message({}))
-
-    monkeypatch.setattr(docker_utils, "run_docker_airbyte_command", run_docker_airbyte_command)
-    assert docker_utils.verify_connector_image("image")[0]
-
-
 def test_run_docker_airbyte_command_keeps_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
     def run_docker_command(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="warning: retrying\n")

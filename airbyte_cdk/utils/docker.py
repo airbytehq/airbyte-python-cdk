@@ -527,7 +527,7 @@ def verify_connector_image(
 
     try:
         result = run_docker_airbyte_command(
-            ["docker", "run", "--rm", "-e", "AIRBYTE_EDITION=COMMUNITY", image_name, "spec"],
+            ["docker", "run", "--rm", image_name, "spec"],
         )
         if result.errors:
             err_msg = result.get_formatted_error_message()

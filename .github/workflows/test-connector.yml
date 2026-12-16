@@ -104,8 +104,6 @@ jobs:
       - name: Run Unit Tests [Python Connectors]
         if: env.CONNECTOR_LANGUAGE == 'python'
         working-directory: airbyte/airbyte-integrations/connectors/${{ inputs.connector }}
-        env:
-          AIRBYTE_EDITION: COMMUNITY
         run: |
           poe test-unit-tests
 
