@@ -7938,4 +7938,4 @@ vector-db-based = ["cohere", "langchain_community", "langchain_core", "langchain
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "57059f025a9c6f054239e8009356eec196d3c444a47835a0c36756eab078d6c1"
+content-hash = "bdeb96115bb6dfe2c8846b72ace855623ddb8b20eeec9d16c87ac3cfb036dcbd"
