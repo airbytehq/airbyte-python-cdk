@@ -202,7 +202,7 @@ check-ci = {sequence = ["_check-lockfile", "build", "lint", "unit-test-with-cov"
 pre-push = {sequence = ["build", "check-local"], help = "Run all build and check tasks."}
 
 # API Docs with PDoc
-docs-generate = {env = {PDOC_ALLOW_EXEC = "1"}, cmd = "python -m docs.generate run", help="Generate API documentation with PDoc."}
+docs-generate = {env = {PDOC_ALLOW_EXEC = "1", AIRBYTE_EDITION = "COMMUNITY"}, cmd = "python -m docs.generate run", help="Generate API documentation with PDoc."}
 docs-preview = {shell = "poe docs-generate && open docs/generated/index.html", help="Generate API documentation with PDoc and then open the docs in the default web browser."}
 
 # Manifest server

@@ -593,7 +593,8 @@ def test_docker_image_build_and_check_asserts_reported_status(
 
     assert len(recorded_calls) == 1
     assert recorded_calls[0]["cmd"][-4:-1] == ["airbyte/source-test:dev", "check", "--config"]
-    assert recorded_calls[0]["cmd"][3:7] == list(CONNECTOR_WORKDIR_ARGS)
+    assert recorded_calls[0]["cmd"][3:5] == ["-e", "AIRBYTE_EDITION=COMMUNITY"]
+    assert recorded_calls[0]["cmd"][5:9] == list(CONNECTOR_WORKDIR_ARGS)
     # The test raises on errors itself, after the secret leak check, and only for scenarios that
     # are not expected to fail.
     assert recorded_calls[0]["raise_if_errors"] is False
