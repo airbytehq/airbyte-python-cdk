@@ -8,7 +8,10 @@ from typing import Optional, Union
 import requests
 
 from airbyte_cdk.models import FailureType
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import message_detail
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import message_detail
+from airbyte_cdk.sources.streams.http.error_handlers.json_error_message_parser import (
+    JsonErrorMessageParser,
+)
 
 
 class BaseBackoffException(requests.exceptions.HTTPError):
@@ -22,11 +25,6 @@ class BaseBackoffException(requests.exceptions.HTTPError):
         self.failure_type = failure_type
         if isinstance(response, requests.Response):
             if not error_message:
-                # Import here to avoid a circular import via the error_handlers package.
-                from airbyte_cdk.sources.streams.http.error_handlers.json_error_message_parser import (
-                    JsonErrorMessageParser,
-                )
-
                 error_message = f"Request URL: {request.url}, Response Code: {response.status_code}"
                 if not response.ok and (
                     detail := message_detail(

@@ -29,11 +29,11 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     ErrorHandler,
     HttpStatusErrorHandler,
 )
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import message_detail
 from airbyte_cdk.sources.streams.http.error_handlers.response_models import (
     ErrorResolution,
     ResponseAction,
 )
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import message_detail
 from airbyte_cdk.sources.streams.http.http_client import HttpClient
 from airbyte_cdk.sources.types import Record, StreamSlice
 from airbyte_cdk.sources.utils.types import JsonType
@@ -367,19 +367,22 @@ class HttpStream(Stream, CheckpointMixin, ABC):
         Retrieves the user-friendly display message that corresponds to an exception.
         This will be called when encountering an exception while reading records from the stream, and used to build the AirbyteTraceMessage.
 
-        The default implementation returns a bounded detail for HTTP errors with JSON responses.
-        The method should be overriden as needed to handle any additional exception types.
+        The built-in parser returns a bounded detail only for JSON responses.
+        An overridden parser can return a bounded detail for other response formats.
+        Override this method to handle additional exception types.
 
         :param exception: The exception that was raised
         :return: A user-friendly message that indicates the cause of the error
         """
         if isinstance(exception, requests.HTTPError) and exception.response is not None:
+            default_parser = getattr(HttpStream.parse_response_error_message, "__func__", None)
             return message_detail(
                 self.parse_response_error_message,
                 exception.response,
                 require_json=(
-                    getattr(type(self).parse_response_error_message, "__func__", None)
-                    is getattr(HttpStream.parse_response_error_message, "__func__")
+                    default_parser is not None
+                    and getattr(type(self).parse_response_error_message, "__func__", None)
+                    is default_parser
                 ),
             )
         return None

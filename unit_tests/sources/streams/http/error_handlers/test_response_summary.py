@@ -2,17 +2,19 @@
 # Copyright (c) 2026 Airbyte, Inc., all rights reserved.
 #
 
+import gzip
 import io
 from unittest.mock import Mock
 
 import pytest
 import requests
+from urllib3.response import HTTPResponse
 
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
     BODY_EXCERPT_MAX_CHARS,
+    EXCERPT_SOURCE_MAX_BYTES,
     MESSAGE_DETAIL_MAX_CHARS,
     body_excerpt,
-    is_json_response,
     message_detail,
 )
 
@@ -21,7 +23,6 @@ SECRET = "synthetic/secret+é=="
 
 @pytest.mark.parametrize("response", [Mock(), requests.Response()])
 def test_no_readable_response_body(response: requests.Response) -> None:
-    assert not is_json_response(response)
     assert body_excerpt(response) == "<0 bytes of untyped content not shown>"
     assert message_detail("ignored", response) is None
 
@@ -32,13 +33,40 @@ def test_streamed_response_excerpt(consumed: bool) -> None:
     response._content_consumed = consumed
     response.raw = io.BytesIO(b'{"message": "quota exceeded"}')
     response.headers["Content-Type"] = "application/json"
-    assert is_json_response(response)
     if consumed:
         assert body_excerpt(response) == "<0 bytes of application/json not shown>"
         assert message_detail("ignored", response) is None
     else:
         assert body_excerpt(response) == '{"message": "quota exceeded"}'
         assert message_detail("quota exceeded", response) == "quota exceeded"
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_large_streamed_response_read_stops_at_excerpt_limit(mocker, compressed: bool) -> None:
+    response = requests.Response()
+    response.headers["Content-Type"] = "text/plain"
+    body = b"x" * (4 * EXCERPT_SOURCE_MAX_BYTES)
+    if compressed:
+        response.raw = HTTPResponse(
+            io.BytesIO(gzip.compress(body)),
+            headers={"Content-Encoding": "gzip"},
+            preload_content=False,
+        )
+    else:
+        response.raw = io.BytesIO(body)
+    read = mocker.spy(response.raw, "read")
+    close = mocker.spy(response.raw, "close")
+
+    assert message_detail("ignored", response) is None
+    assert (
+        body_excerpt(response)
+        == f"<more than {EXCERPT_SOURCE_MAX_BYTES} bytes of text/plain not shown>"
+    )
+    assert len(response.content) == EXCERPT_SOURCE_MAX_BYTES + 1
+    read.assert_called_once_with(
+        EXCERPT_SOURCE_MAX_BYTES + 1, **({"decode_content": True} if compressed else {})
+    )
+    close.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -111,7 +139,6 @@ def test_invalid_json_does_not_produce_message_detail() -> None:
     response = requests.Response()
     response.headers["Content-Type"] = "application/problem+json"
     response._content = b"not a JSON error message"
-    assert is_json_response(response)
     assert message_detail(response._content.decode(), response) is None
 
 

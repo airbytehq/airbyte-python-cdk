@@ -18,7 +18,7 @@ from airbyte_cdk.sources.declarative.requesters.error_handlers.default_error_han
 from airbyte_cdk.sources.declarative.requesters.error_handlers.http_response_filter import (
     HttpResponseFilter,
 )
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
     HANDLER_MESSAGE_MAX_CHARS,
 )
 from airbyte_cdk.sources.streams.http.http_client import HttpClient
@@ -186,7 +186,7 @@ def test_internal_message_identifies_the_failed_request(
         client.send_request("GET", url, {})
     failure = f"'GET' request to '{url}' failed with status code '{status}'"
     assert exc.value.internal_message.startswith(
-        f"{failure} and error message: 'remote detail'. Response body:"
+        f"{failure} and error message: 'remote detail.'. Response body:"
     )
     if handler_message:
         assert exc.value.message == handler_message
@@ -194,6 +194,18 @@ def test_internal_message_identifies_the_failed_request(
         assert exc.value.message == f"{failure}: remote detail."
     else:
         assert exc.value.message.startswith(f"HTTP Status Code: {status}.")
+
+
+def test_fail_omits_missing_error_detail(requests_mock) -> None:
+    requests_mock.get(URL, status_code=403, text="Denied", headers={"Content-Type": "text/plain"})
+    client = HttpClient("records", logging.getLogger(__name__))
+
+    with pytest.raises(AirbyteTracedException) as exc:
+        client.send_request("GET", URL, {})
+
+    assert exc.value.internal_message == (
+        f"'GET' request to '{URL}' failed with status code '403'. Response body: Denied"
+    )
 
 
 @pytest.mark.parametrize(
@@ -250,8 +262,10 @@ def test_manifest_fail_accepts_non_string_handler_message(requests_mock) -> None
         )
 
 
-@pytest.mark.parametrize("action", ["FAIL", "RETRY"])
-def test_handler_message_is_masked_and_bounded(requests_mock, mocker, action: str) -> None:
+@pytest.mark.parametrize(
+    "action", ["FAIL", "RETRY", "REDUCE_PAGE_SIZE", "SPLIT_REQUEST_WINDOW", "IGNORE"]
+)
+def test_handler_message_is_masked_and_bounded(requests_mock, mocker, caplog, action: str) -> None:
     mocker.patch("airbyte_cdk.utils.airbyte_secrets_utils.__SECRETS_FROM_CONFIG", [SECRET])
     requests_mock.get(URL, status_code=403, json={"message": "remote detail"})
     handler = DefaultErrorHandler(
@@ -264,14 +278,24 @@ def test_handler_message_is_masked_and_bounded(requests_mock, mocker, action: st
                 config={},
                 http_codes={403},
                 action=action,
-                error_message=f"Invalid token {SECRET} " + "x" * HANDLER_MESSAGE_MAX_CHARS,
+                error_message=f"Invalid token {SECRET}\n" + "x" * HANDLER_MESSAGE_MAX_CHARS,
             )
         ],
     )
-    with pytest.raises(AirbyteTracedException) as exc:
-        HttpClient("records", logging.getLogger(__name__), error_handler=handler).send_request(
-            "GET", URL, {}
+    client = HttpClient("records", logging.getLogger(__name__), error_handler=handler)
+    if action == "IGNORE":
+        with caplog.at_level(logging.INFO):
+            client.send_request("GET", URL, {})
+        message = next(
+            record.getMessage()
+            for record in caplog.records
+            if "Invalid token" in record.getMessage()
         )
-    message = exc.value.message.split("Exception: ", 1)[-1]
+    else:
+        with pytest.raises(AirbyteTracedException) as exc:
+            client.send_request("GET", URL, {})
+        message = exc.value.message.split("Exception: ", 1)[-1]
+        if action in ("REDUCE_PAGE_SIZE", "SPLIT_REQUEST_WINDOW"):
+            message = message.split(": ", 1)[1]
     assert message.startswith("Invalid token **** ")
     assert len(message) == HANDLER_MESSAGE_MAX_CHARS

@@ -47,7 +47,7 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     JsonErrorMessageParser,
     ResponseAction,
 )
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
     HANDLER_MESSAGE_MAX_CHARS,
     body_excerpt,
     bounded_text,
@@ -83,7 +83,7 @@ from airbyte_cdk.sources.streams.http.requests_native_auth.protocols import (
     TokenRotatingAuthenticator,
 )
 from airbyte_cdk.sources.streams.http.tcp_keepalive import TcpKeepaliveHTTPAdapter
-from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import _redact_secrets
 from airbyte_cdk.utils.constants import ENV_REQUEST_CACHE_PATH
 from airbyte_cdk.utils.stream_status_utils import (
     as_airbyte_message as stream_status_as_airbyte_message,
@@ -684,6 +684,9 @@ class HttpClient:
         error_resolution: ErrorResolution,
         exit_on_rate_limit: Optional[bool] = False,
     ) -> None:
+        handler_message = bounded_text(
+            str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS
+        )
         if error_resolution.response_action not in self._ACTIONS_TO_RETRY_ON:
             self._evict_key(request)
 
@@ -692,13 +695,13 @@ class HttpClient:
 
         if error_resolution.response_action == ResponseAction.REDUCE_PAGE_SIZE:
             raise PageSizeReductionRequiredException(
-                stream_name=self._name, error_message=error_resolution.error_message
+                stream_name=self._name, error_message=handler_message or None
             )
 
         if error_resolution.response_action == ResponseAction.SPLIT_REQUEST_WINDOW:
             raise RequestWindowSplitRequiredException(
                 stream_name=self._name,
-                error_message=error_resolution.error_message,
+                error_message=handler_message or None,
                 failure_type=error_resolution.failure_type,
             )
 
@@ -746,9 +749,7 @@ class HttpClient:
                     message = (
                         "API rejects the current OAuth access token and the token refresh failed."
                     )
-                if handler_message := bounded_text(
-                    str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS
-                ):
+                if handler_message:
                     internal_message += f" Error handler message: '{handler_message}'"
                 self._logger.error(internal_message)
                 raise AirbyteTracedException(
@@ -808,7 +809,7 @@ class HttpClient:
 
         if error_resolution.response_action == ResponseAction.FAIL:
             if response is not None:
-                failure = redact_config_secrets(
+                failure = _redact_secrets(
                     f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
                 )
                 detail = message_detail(
@@ -816,17 +817,19 @@ class HttpClient:
                     response,
                     require_json=type(self._error_message_parser) is JsonErrorMessageParser,
                 )
-                internal_message = f"{failure} and error message: '{str(detail).removesuffix('.')}'. Response body: {body_excerpt(response)}"
+                excerpt = body_excerpt(response)
                 if detail:
+                    internal_message = (
+                        f"{failure} and error message: '{detail}'. Response body: {excerpt}"
+                    )
                     failure += f": {detail}"
+                else:
+                    internal_message = f"{failure}. Response body: {excerpt}"
             else:
-                failure = internal_message = redact_config_secrets(
+                failure = internal_message = _redact_secrets(
                     f"'{request.method}' request to '{request.url}' failed with exception: '{exc}'"
                 )
-            message = (
-                bounded_text(str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS)
-                or failure
-            )
+            message = handler_message or failure
 
             self._logger.error(internal_message)
 
@@ -842,7 +845,7 @@ class HttpClient:
             else:
                 log_message = f"Ignoring response for '{request.method}' request to '{request.url}' with error '{exc}'"
 
-            self._logger.info(error_resolution.error_message or log_message)
+            self._logger.info(handler_message or log_message)
 
         # TODO: Consider dynamic retry count depending on subsequent error codes
         elif error_resolution.response_action in (
@@ -895,7 +898,7 @@ class HttpClient:
                         break
 
             error_message = (
-                bounded_text(str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS)
+                handler_message
                 or f"Request to {request.url} failed with failure type {error_resolution.failure_type}, response action {error_resolution.response_action}."
             )
 

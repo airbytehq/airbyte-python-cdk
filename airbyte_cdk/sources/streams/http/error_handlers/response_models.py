@@ -8,12 +8,11 @@ import requests
 from requests import HTTPError
 
 from airbyte_cdk.models import FailureType
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
     HANDLER_MESSAGE_MAX_CHARS,
     bounded_text,
     message_detail,
 )
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
 
 
 class ResponseAction(Enum):

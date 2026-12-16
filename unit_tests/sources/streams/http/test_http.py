@@ -706,6 +706,17 @@ def test_get_error_display_message_bounds_json_detail():
     )
 
 
+def test_get_error_display_message_handles_patched_class_parser(mocker):
+    mocker.patch.object(HttpStream, "parse_response_error_message", return_value="custom detail")
+    response = requests.Response()
+    response._content = b"not JSON"
+
+    assert (
+        StubBasicReadHttpStream().get_error_display_message(requests.HTTPError(response=response))
+        == "custom detail"
+    )
+
+
 def test_get_error_display_message_uses_overridden_xml_parser():
     class XmlStream(StubBasicReadHttpStream):
         @classmethod

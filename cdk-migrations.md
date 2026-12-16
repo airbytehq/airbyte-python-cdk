@@ -4,16 +4,15 @@
 
 ### HTTP error messages no longer include full response bodies or headers
 
-User-facing HTTP failures use the handler's message when present. Otherwise, they report the failed request and its status or exception. The built-in parsers add a short detail only for JSON responses; custom parsers can supply a bounded detail for other formats. HTTP failure logs and `internal_message` may include a bounded, secret-masked error response excerpt, including after retries are exhausted. They do not include request bodies or response headers.
+User-facing HTTP failures use the handler's message when present. Handler messages are masked for secrets, folded into one line, and capped at 1,000 characters. Without a handler message, failures report the request and its status or exception. The built-in parsers add a short detail only for JSON responses; custom parsers can supply a bounded detail for other formats.
 
-Python source `check` and `check_section` results and end-of-sync failure summaries use `str()` rather than `repr()` for `AirbyteTracedException`, so they show the user message instead of internal diagnostics. Vector destination `format_exception` now returns one secret-masked line of at most 500 characters, including the exception type, without a traceback.
+HTTP failure logs and `internal_message` may include a secret-masked response excerpt, including after retries are exhausted. Only valid JSON or `text/plain` bodies up to 64 KiB are quoted, and excerpts are capped at 500 characters. Larger bodies and other formats are reported by size and media type instead. These diagnostics do not include request bodies or response headers.
 
-When updating connector tests:
+`AbstractSource.check` and `check_section` show only the public message of an `AirbyteTracedException`, or a generic fallback if the public message is missing. This check change does not apply to declarative sources. End-of-sync failure summaries use the same public-message rule for every source, including SDM and Connector Builder. Vector destination `format_exception` returns one secret-masked line of at most 500 characters, including the exception type, without a traceback.
 
-- In `source-gitlab`, use a realistic fixture access token rather than the literal `token`. The handler message is now masked, so `token` also masks part of `access_token` in authored messages.
-- In `source-stripe`, assert the request status in `error.trace.error.internal_message` rather than `message` in the 400 and 403 cases in `test_customer_balance_transactions.py`.
+In connector tests, assert on internal details in the stream trace's `internal_message`, not in the public message or end-of-sync summary. Affected suites include `source-amazon-seller-partner`, `source-gitlab`, `source-stripe`, and `source-uptick`.
 
-## Upgrading to 7.43–7.51
+## Upgrading to the next minor release (unreleased)
 
 ### Destinations apply the outbound request policy on Cloud
 

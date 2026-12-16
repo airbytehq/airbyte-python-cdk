@@ -129,7 +129,7 @@ class AbstractSource(Source, ABC):
     def _check_error_message(error: Any) -> str:
         if isinstance(error, AirbyteTracedException):
             return (
-                str(error)
+                error.message
                 or "Something went wrong in the connector. See the logs for more details."
             )
         return repr(error)

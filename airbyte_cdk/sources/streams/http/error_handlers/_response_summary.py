@@ -10,8 +10,9 @@ from typing import Any, Optional
 
 import requests
 from requests.utils import guess_json_utf
+from urllib3.response import HTTPResponse
 
-from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import _redact_secrets
 
 MESSAGE_DETAIL_MAX_CHARS = 200
 BODY_EXCERPT_MAX_CHARS = 500
@@ -32,7 +33,28 @@ def _media_type(response: requests.Response) -> str:
 
 def _content(response: requests.Response) -> bytes:
     try:
-        content = response.content
+        if (
+            getattr(response, "_content_consumed", None) is False
+            and getattr(response, "_content", None) is False
+            and response.raw is not None
+        ):
+            raw = response.raw
+            if not callable(getattr(raw, "read", None)):
+                return b""
+            limit = EXCERPT_SOURCE_MAX_BYTES + 1
+            if isinstance(raw, HTTPResponse):
+                content = raw.read(limit, decode_content=True)
+            else:
+                content = raw.read(limit)
+            if not isinstance(content, bytes):
+                return b""
+            if len(content) >= limit:
+                response.close()
+            # Later diagnostics and parsers share the same bounded read.
+            response._content = content
+            setattr(response, "_content_consumed", True)
+        else:
+            content = response.content
     except Exception:
         return b""
     return bytes(content) if isinstance(content, (bytes, bytearray)) else b""
@@ -57,11 +79,11 @@ def _load_json(content: bytes, encoding: Optional[str]) -> tuple[Any, str]:
 
 def _redact_strings(value: Any) -> Any:
     if isinstance(value, str):
-        return redact_config_secrets(value)
+        return _redact_secrets(value)
     if isinstance(value, list):
         return [_redact_strings(item) for item in value]
     if isinstance(value, dict):
-        return {redact_config_secrets(key): _redact_strings(item) for key, item in value.items()}
+        return {_redact_secrets(key): _redact_strings(item) for key, item in value.items()}
     return value
 
 
@@ -74,19 +96,8 @@ def _redacted_json(content: bytes, encoding: Optional[str]) -> Optional[str]:
     return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
-def is_json_response(response: requests.Response) -> bool:
-    media_type = _media_type(response)
-    if media_type == "application/json" or media_type.endswith("+json"):
-        return True
-    try:
-        _load_json(_content(response), _declared_encoding(response))
-    except (ValueError, LookupError, RecursionError):
-        return False
-    return True
-
-
 def bounded_text(text: str, max_chars: int) -> str:
-    one_line = " ".join(redact_config_secrets(text).split())
+    one_line = " ".join(_redact_secrets(text).split())
     if max_chars <= 0:
         return ""
     if len(one_line) <= max_chars:
@@ -104,8 +115,13 @@ def body_excerpt(response: requests.Response, max_chars: int = BODY_EXCERPT_MAX_
         if redacted is not None:
             return bounded_text(redacted, max_chars)
     if len(content) > EXCERPT_SOURCE_MAX_BYTES or media_type != "text/plain":
+        size = (
+            f"more than {EXCERPT_SOURCE_MAX_BYTES}"
+            if len(content) == EXCERPT_SOURCE_MAX_BYTES + 1
+            else str(len(content))
+        )
         return bounded_text(
-            f"<{len(content)} bytes of {media_type or 'untyped content'} not shown>", max_chars
+            f"<{size} bytes of {media_type or 'untyped content'} not shown>", max_chars
         )
     try:
         text = content.decode("utf-8")
@@ -124,6 +140,8 @@ def message_detail(
 ) -> Optional[str]:
     if require_json:
         content = _content(response)
+        if len(content) > EXCERPT_SOURCE_MAX_BYTES:
+            return None
         encoding = _declared_encoding(response)
         try:
             _, json_encoding = _load_json(content, encoding)

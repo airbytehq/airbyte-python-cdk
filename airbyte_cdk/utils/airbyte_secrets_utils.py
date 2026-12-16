@@ -73,10 +73,10 @@ def add_to_secrets(secret: str) -> None:
 def filter_secrets(string: str) -> str:
     """Filter secrets from a string by replacing them with ****."""
     # Preserve the legacy API while calling the redactor directly in paths analyzed by CodeQL.
-    return redact_config_secrets(string)
+    return _redact_secrets(string)
 
 
-def redact_config_secrets(string: str) -> str:
+def _redact_secrets(string: str) -> str:
     """Replace registered config secrets in text with ****."""
     # TODO this should perform a maximal match for each secret. if "x" and "xk" are both secret values, and this method is called twice on
     #  the input "xk", then depending on call order it might only obfuscate "*k". This is a bug.

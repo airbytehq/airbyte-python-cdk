@@ -7,7 +7,7 @@ import sys
 from types import TracebackType
 from typing import Any, List, Mapping, Optional
 
-from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import _redact_secrets
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 
@@ -46,9 +46,17 @@ def init_uncaught_exception_handler(logger: logging.Logger) -> None:
 
 
 def generate_failed_streams_error_message(stream_failures: Mapping[str, List[Exception]]) -> str:
+    def display_message(exception: Exception) -> str:
+        if isinstance(exception, AirbyteTracedException):
+            return (
+                exception.message
+                or "Something went wrong in the connector. See the logs for more details."
+            )
+        return repr(exception)
+
     failures = "\n".join(
         [
-            f"{stream}: {redact_config_secrets(str(exception) if isinstance(exception, AirbyteTracedException) else repr(exception))}"
+            f"{stream}: {_redact_secrets(display_message(exception))}"
             for stream, exceptions in stream_failures.items()
             for exception in exceptions
         ]

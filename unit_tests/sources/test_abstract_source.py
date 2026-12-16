@@ -2084,16 +2084,31 @@ def test_failed_check_section(mocker):
 
 
 @pytest.mark.parametrize(
-    "message, expected",
+    "error, expected",
     [
-        ("Public failure", "Public failure"),
-        ("", "Something went wrong in the connector. See the logs for more details."),
+        (
+            AirbyteTracedException(
+                message="Public failure", internal_message="Response body: private"
+            ),
+            "Public failure",
+        ),
+        (
+            AirbyteTracedException(message="", internal_message="Response body: private"),
+            "Something went wrong in the connector. See the logs for more details.",
+        ),
+        (
+            AirbyteTracedException(internal_message="secret internal", message=None),
+            "Something went wrong in the connector. See the logs for more details.",
+        ),
+        (
+            AirbyteTracedException.from_exception(RuntimeError("secret internal")),
+            "Something went wrong in the connector. See the logs for more details.",
+        ),
     ],
 )
 def test_check_and_check_section_use_the_traced_exception_message(
-    mocker, message: str, expected: str
+    mocker, error: AirbyteTracedException, expected: str
 ):
-    error = AirbyteTracedException(message=message, internal_message="Response body: private")
     source = MockSource(check_lambda=lambda: (False, error))
     mocker.patch.object(source, "check_section_connection", return_value=(False, error))
     assert source.check(logger, {}).message == expected

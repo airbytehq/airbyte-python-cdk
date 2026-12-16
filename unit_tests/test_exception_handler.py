@@ -41,6 +41,22 @@ def test_failed_streams_summary_uses_public_message_for_traced_errors():
     )
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        AirbyteTracedException(internal_message="secret internal", message=None),
+        AirbyteTracedException.from_exception(RuntimeError("secret internal")),
+    ],
+)
+def test_failed_streams_summary_omits_internal_message_when_public_message_is_missing(
+    error: AirbyteTracedException,
+) -> None:
+    assert generate_failed_streams_error_message({"customers": [error]}) == (
+        "During the sync, the following streams did not sync successfully: "
+        "customers: Something went wrong in the connector. See the logs for more details."
+    )
+
+
 def test_given_exception_is_traced_exception_when_assemble_uncaught_exception_then_return_same_exception():
     exception = AirbyteTracedException()
     assembled_exception = assemble_uncaught_exception(type(exception), exception)

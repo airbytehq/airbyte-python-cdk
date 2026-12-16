@@ -7,7 +7,7 @@ import sys
 from typing import Any, Iterable, Iterator, Tuple, Union
 
 from airbyte_cdk.models import AirbyteRecordMessage, AirbyteStream
-from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
     BODY_EXCERPT_MAX_CHARS,
     bounded_text,
 )
