@@ -12,7 +12,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
-import orjson
+import meteorjson as orjson
 import requests
 import requests_cache
 from requests.auth import AuthBase

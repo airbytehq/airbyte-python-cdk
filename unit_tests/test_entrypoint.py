@@ -2,6 +2,7 @@
 # Copyright (c) 2023 Airbyte, Inc., all rights reserved.
 #
 
+import datetime
 import os
 import socket
 from argparse import Namespace
@@ -12,7 +13,7 @@ from unittest import mock
 from unittest.mock import MagicMock, patch
 
 import freezegun
-import orjson
+import meteorjson as orjson
 import pytest
 import requests
 
@@ -878,6 +879,19 @@ def test_given_non_json_serializable_type_then_raise_traced_exception(
 
     with pytest.raises(AirbyteTracedException, match="failed to be serialized to JSON"):
         list(entrypoint.run(parsed_args))
+
+
+def test_time_values_keep_the_leading_zero_of_the_fraction():
+    # The Avro parser passes `time-millis` and `time-micros` values through as `datetime.time`.
+    # `orjson` 3.11.8 to 3.13.0 wrote this value as "06:00:00.45000".
+    message = AirbyteMessage(
+        type=Type.RECORD,
+        record=AirbyteRecordMessage(
+            stream="stream", data={"time": datetime.time(6, 0, 0, 45000)}, emitted_at=1
+        ),
+    )
+
+    assert '"time":"06:00:00.045000"' in AirbyteEntrypoint.airbyte_message_to_string(message)
 
 
 def test_memory_failfast_flushes_queued_state_before_raising(mocker):

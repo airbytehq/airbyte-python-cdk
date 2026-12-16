@@ -8,7 +8,7 @@ import tempfile
 from contextlib import nullcontext as does_not_raise
 from typing import Any, List, Mapping, MutableMapping, Optional, Tuple, Union
 
-import orjson
+import meteorjson as orjson
 import pytest
 from serpyco_rs import SchemaValidationError
 

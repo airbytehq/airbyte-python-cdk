@@ -6,7 +6,7 @@ import json
 from typing import Any, Iterator, List, Mapping
 from unittest.mock import MagicMock, Mock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from airbyte_cdk.connector_builder.models import (

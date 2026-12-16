@@ -10,7 +10,7 @@ from importlib import metadata
 from types import ModuleType
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Set, Union
 
-import orjson
+import meteorjson as orjson
 from jsonschema.exceptions import ValidationError
 from packaging.version import InvalidVersion, Version
 

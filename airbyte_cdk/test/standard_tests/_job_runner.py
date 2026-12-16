@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Literal, Protocol, runtime_checkable
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.models import (
     ConfiguredAirbyteCatalog,

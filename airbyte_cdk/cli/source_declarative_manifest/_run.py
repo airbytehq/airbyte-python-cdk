@@ -25,7 +25,7 @@ from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any, cast
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.entrypoint import AirbyteEntrypoint, launch
 from airbyte_cdk.models import (

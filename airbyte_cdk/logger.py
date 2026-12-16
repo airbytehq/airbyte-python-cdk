@@ -7,7 +7,7 @@ import logging.config
 import os
 from typing import Any, Callable, Mapping, Optional, Tuple
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.models import (
     AirbyteLogMessage,
