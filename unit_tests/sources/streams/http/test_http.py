@@ -7,6 +7,7 @@ import logging
 from http import HTTPStatus
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional, Tuple, Union
 from unittest.mock import ANY, MagicMock, Mock, patch
+from xml.etree import ElementTree
 
 import pytest
 import requests
@@ -694,6 +695,30 @@ def test_default_get_error_display_message_handles_http_error(mocker):
     http_exception = requests.HTTPError(response=response)
     http_err_msg = stream.get_error_display_message(http_exception)
     assert http_err_msg == "my custom message"
+
+
+def test_get_error_display_message_bounds_json_detail():
+    response = requests.Response()
+    response._content = json.dumps({"message": "x" * 500}).encode()
+    assert (
+        StubBasicReadHttpStream().get_error_display_message(requests.HTTPError(response=response))
+        == "x" * 197 + "..."
+    )
+
+
+def test_get_error_display_message_uses_overridden_xml_parser():
+    class XmlStream(StubBasicReadHttpStream):
+        @classmethod
+        def parse_response_error_message(cls, response: requests.Response) -> str | None:
+            return ElementTree.fromstring(response.content).findtext("Message")
+
+    response = requests.Response()
+    response.headers["Content-Type"] = "application/xml"
+    response._content = b"<Error><Message>Marketplace not authorised</Message></Error>"
+    assert (
+        XmlStream().get_error_display_message(requests.HTTPError(response=response))
+        == "Marketplace not authorised"
+    )
 
 
 @pytest.mark.parametrize(

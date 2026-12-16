@@ -449,7 +449,8 @@ def test_read_stream_with_error_gets_display_message(mocker):
 
     with pytest.raises(AirbyteTracedException) as exc:
         list(source.read(logger, {}, catalog))
-    assert "oh no!" in exc.value.message
+    assert "my message" in exc.value.message
+    assert "oh no!" not in exc.value.message
 
 
 GLOBAL_EMITTED_AT = 1
@@ -2052,7 +2053,11 @@ def test_read_nonexistent_stream_emit_incomplete_stream_status(
 
         assert messages == expected
 
-    assert expected_error_message in exc_info.value.message
+    assert (
+        "A stream listed in your configuration was not found in the source. Please check the logs for more details."
+        in exc_info.value.message
+    )
+    assert expected_error_message not in exc_info.value.message
     assert exc_info.value.failure_type == FailureType.config_error
 
 
@@ -2076,6 +2081,23 @@ def test_failed_check_section(mocker):
     assert source.check_section(logger, "connection", {"host": "h"}) == AirbyteConnectionStatus(
         status=Status.FAILED, message="'womp womp'"
     )
+
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("Public failure", "Public failure"),
+        ("", "Something went wrong in the connector. See the logs for more details."),
+    ],
+)
+def test_check_and_check_section_use_the_traced_exception_message(
+    mocker, message: str, expected: str
+):
+    error = AirbyteTracedException(message=message, internal_message="Response body: private")
+    source = MockSource(check_lambda=lambda: (False, error))
+    mocker.patch.object(source, "check_section_connection", return_value=(False, error))
+    assert source.check(logger, {}).message == expected
+    assert source.check_section(logger, "connection", {}).message == expected
 
 
 def test_check_section_fails_when_not_implemented():

@@ -374,7 +374,14 @@ class HttpStream(Stream, CheckpointMixin, ABC):
         :return: A user-friendly message that indicates the cause of the error
         """
         if isinstance(exception, requests.HTTPError) and exception.response is not None:
-            return message_detail(self.parse_response_error_message, exception.response)
+            return message_detail(
+                self.parse_response_error_message,
+                exception.response,
+                require_json=(
+                    getattr(type(self).parse_response_error_message, "__func__", None)
+                    is getattr(HttpStream.parse_response_error_message, "__func__")
+                ),
+            )
         return None
 
     def read_records(

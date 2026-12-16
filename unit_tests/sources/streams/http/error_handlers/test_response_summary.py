@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Airbyte, Inc., all rights reserved.
 #
 
+import io
 from unittest.mock import Mock
 
 import pytest
@@ -15,6 +16,8 @@ from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
     message_detail,
 )
 
+SECRET = "synthetic/secret+é=="
+
 
 @pytest.mark.parametrize("response", [Mock(), requests.Response()])
 def test_no_readable_response_body(response: requests.Response) -> None:
@@ -24,15 +27,75 @@ def test_no_readable_response_body(response: requests.Response) -> None:
 
 
 @pytest.mark.parametrize("consumed", [False, True])
-def test_streamed_response_is_not_read(consumed: bool) -> None:
+def test_streamed_response_excerpt(consumed: bool) -> None:
     response = requests.Response()
     response._content_consumed = consumed
-    response.raw = Mock()
+    response.raw = io.BytesIO(b'{"message": "quota exceeded"}')
     response.headers["Content-Type"] = "application/json"
     assert is_json_response(response)
-    assert body_excerpt(response) == ""
-    assert message_detail("ignored", response) is None
-    response.raw.stream.assert_not_called()
+    if consumed:
+        assert body_excerpt(response) == "<0 bytes of application/json not shown>"
+        assert message_detail("ignored", response) is None
+    else:
+        assert body_excerpt(response) == '{"message": "quota exceeded"}'
+        assert message_detail("quota exceeded", response) == "quota exceeded"
+
+
+@pytest.mark.parametrize(
+    "character, escaped", [("/", r"\/"), ("+", r"\u002B"), ("=", r"\u003d"), ("é", r"\u00e9")]
+)
+def test_json_masks_escaped_keys_and_values(mocker, character: str, escaped: str) -> None:
+    mocker.patch("airbyte_cdk.utils.airbyte_secrets_utils.__SECRETS_FROM_CONFIG", [SECRET])
+    encoded_secret = SECRET.replace(character, escaped)
+    response = requests.Response()
+    response.headers["Content-Type"] = "application/json"
+    response._content = f'{{"{encoded_secret}": "key {encoded_secret}"}}'.encode()
+    assert body_excerpt(response) == '{"****": "key ****"}'
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "iso-8859-1"])
+@pytest.mark.parametrize("media_type", ["text/plain", "application/json"])
+def test_excerpt_decodes_utf8_first_then_declared_charset(
+    mocker, encoding: str, media_type: str
+) -> None:
+    mocker.patch("airbyte_cdk.utils.airbyte_secrets_utils.__SECRETS_FROM_CONFIG", [SECRET])
+    response = requests.Response()
+    response.headers["Content-Type"] = f"{media_type}; charset=iso-8859-1"
+    response.encoding = "iso-8859-1"
+    text = f"rejected {SECRET}"
+    response._content = (
+        f'{{"message": "{text}"}}' if media_type == "application/json" else text
+    ).encode(encoding)
+    if media_type == "application/json":
+        assert body_excerpt(response) == '{"message": "rejected ****"}'
+        assert message_detail(lambda r: r.json()["message"], response) == "rejected ****"
+    else:
+        assert body_excerpt(response) == "rejected ****"
+
+
+@pytest.mark.parametrize(
+    "media_type, content",
+    [
+        ("application/json", rb'{"message": "synthetic\/secret\u002B\u00e9\u003d\u003d"'),
+        ("text/plain", b"x" * 70_000),
+    ],
+)
+def test_broken_json_and_oversized_bodies_are_not_quoted(media_type: str, content: bytes) -> None:
+    response = requests.Response()
+    response.headers["Content-Type"] = media_type
+    response._content = content
+    assert body_excerpt(response) == f"<{len(content)} bytes of {media_type} not shown>"
+
+
+def test_utf8_bom_does_not_trigger_raw_json_fallback(mocker) -> None:
+    mocker.patch("airbyte_cdk.utils.airbyte_secrets_utils.__SECRETS_FROM_CONFIG", [SECRET])
+    response = requests.Response()
+    response.headers["Content-Type"] = "application/json"
+    response.encoding = "utf-8"
+    response._content = (
+        r'{"message": "rejected synthetic\/secret\u002b\u00e9\u003d\u003d"}'
+    ).encode("utf-8-sig")
+    assert message_detail(lambda r: r.json()["message"], response) == "rejected ****"
 
 
 @pytest.mark.parametrize("encoding", ["nonexistent-encoding", "hex", None])

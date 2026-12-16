@@ -5,14 +5,18 @@
 import json
 import re
 from collections.abc import Callable
-from typing import Optional
+from copy import copy
+from typing import Any, Optional
 
 import requests
+from requests.utils import guess_json_utf
 
 from airbyte_cdk.utils.airbyte_secrets_utils import redact_config_secrets
 
 MESSAGE_DETAIL_MAX_CHARS = 200
 BODY_EXCERPT_MAX_CHARS = 500
+HANDLER_MESSAGE_MAX_CHARS = 1_000
+EXCERPT_SOURCE_MAX_BYTES = 64 * 1024
 
 
 def _media_type(response: requests.Response) -> str:
@@ -28,35 +32,57 @@ def _media_type(response: requests.Response) -> str:
 
 def _content(response: requests.Response) -> bytes:
     try:
-        # Reading Response.content here could consume an unread stream.
-        content = getattr(response, "_content", None)
-        if content is False:
-            return b""
-        if content is None:
-            content = response.content
+        content = response.content
     except Exception:
         return b""
     return bytes(content) if isinstance(content, (bytes, bytearray)) else b""
 
 
-def _decodes_as_json(content: bytes) -> bool:
+def _declared_encoding(response: requests.Response) -> Optional[str]:
+    encoding = getattr(response, "encoding", None)
+    return encoding if isinstance(encoding, str) and encoding else None
+
+
+def _load_json(content: bytes, encoding: Optional[str]) -> tuple[Any, str]:
+    detected_encoding = guess_json_utf(content) or "utf-8"  # type: ignore[no-untyped-call]
     try:
-        json.loads(content)
-        return True
-    except (ValueError, RecursionError):
-        return False
+        text = content.decode(detected_encoding)
+    except UnicodeDecodeError:
+        if not encoding:
+            raise
+        text = content.decode(encoding)
+        detected_encoding = encoding
+    return json.loads(text), detected_encoding
 
 
-def _is_json(media_type: str, content: bytes) -> bool:
-    return (
-        media_type == "application/json"
-        or media_type.endswith("+json")
-        or _decodes_as_json(content)
-    )
+def _redact_strings(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_config_secrets(value)
+    if isinstance(value, list):
+        return [_redact_strings(item) for item in value]
+    if isinstance(value, dict):
+        return {redact_config_secrets(key): _redact_strings(item) for key, item in value.items()}
+    return value
+
+
+def _redacted_json(content: bytes, encoding: Optional[str]) -> Optional[str]:
+    try:
+        value, _ = _load_json(content, encoding)
+        text = json.dumps(_redact_strings(value), ensure_ascii=False)
+    except (ValueError, LookupError, RecursionError):
+        return None
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 def is_json_response(response: requests.Response) -> bool:
-    return _is_json(_media_type(response), _content(response))
+    media_type = _media_type(response)
+    if media_type == "application/json" or media_type.endswith("+json"):
+        return True
+    try:
+        _load_json(_content(response), _declared_encoding(response))
+    except (ValueError, LookupError, RecursionError):
+        return False
+    return True
 
 
 def bounded_text(text: str, max_chars: int) -> str:
@@ -72,26 +98,41 @@ def bounded_text(text: str, max_chars: int) -> str:
 def body_excerpt(response: requests.Response, max_chars: int = BODY_EXCERPT_MAX_CHARS) -> str:
     content = _content(response)
     media_type = _media_type(response)
-    if media_type != "text/plain" and not _is_json(media_type, content):
+    encoding = _declared_encoding(response)
+    if len(content) <= EXCERPT_SOURCE_MAX_BYTES:
+        redacted = _redacted_json(content, encoding)
+        if redacted is not None:
+            return bounded_text(redacted, max_chars)
+    if len(content) > EXCERPT_SOURCE_MAX_BYTES or media_type != "text/plain":
         return bounded_text(
             f"<{len(content)} bytes of {media_type or 'untyped content'} not shown>", max_chars
         )
     try:
-        encoding = response.encoding
-        text = content.decode(
-            encoding if isinstance(encoding, str) and encoding else "utf-8", errors="replace"
-        )
-    except Exception:
-        text = content.decode("utf-8", errors="replace")
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = content.decode(encoding or "utf-8", errors="replace")
+        except LookupError:
+            text = content.decode("utf-8", errors="replace")
     return bounded_text(text, max_chars)
 
 
 def message_detail(
     parsed_error: Optional[str] | Callable[[requests.Response], Optional[str]],
     response: requests.Response,
+    require_json: bool = True,
 ) -> Optional[str]:
-    if not _decodes_as_json(_content(response)):
-        return None
+    if require_json:
+        content = _content(response)
+        encoding = _declared_encoding(response)
+        try:
+            _, json_encoding = _load_json(content, encoding)
+        except (ValueError, LookupError, RecursionError):
+            return None
+        if callable(parsed_error) and encoding and encoding.lower() != json_encoding.lower():
+            # Keep the built-in parser on the same decoding path that validated the JSON.
+            response = copy(response)
+            response.encoding = json_encoding
     if callable(parsed_error):
         try:
             parsed_error = parsed_error(response)

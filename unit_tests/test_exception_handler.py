@@ -9,7 +9,10 @@ import sys
 
 import pytest
 
-from airbyte_cdk.exception_handler import assemble_uncaught_exception
+from airbyte_cdk.exception_handler import (
+    assemble_uncaught_exception,
+    generate_failed_streams_error_message,
+)
 from airbyte_cdk.models import (
     AirbyteErrorTraceMessage,
     AirbyteLogMessage,
@@ -23,6 +26,19 @@ from airbyte_cdk.models import (
 from airbyte_cdk.models import Type as MessageType
 from airbyte_cdk.sources.streams.concurrent.exceptions import ExceptionWithDisplayMessage
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
+
+
+def test_failed_streams_summary_uses_public_message_for_traced_errors():
+    error = AirbyteTracedException(
+        message="Customers unavailable", internal_message="Response body: private"
+    )
+    message = generate_failed_streams_error_message(
+        {"customers": [error], "orders": [ValueError("invalid order")]}
+    )
+    assert message == (
+        "During the sync, the following streams did not sync successfully: "
+        "customers: Customers unavailable\norders: ValueError('invalid order')"
+    )
 
 
 def test_given_exception_is_traced_exception_when_assemble_uncaught_exception_then_return_same_exception():

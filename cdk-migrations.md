@@ -1,10 +1,19 @@
 # CDK Migration Guide
 
-## Upgrading to the next minor release (unreleased)
+## Upgrading to the next release (unreleased)
 
 ### HTTP error messages no longer include full response bodies or headers
 
-User-facing HTTP errors report the request and status, with at most a short detail parsed from a JSON error. Internal errors and logs may include a bounded, secret-masked response excerpt, but not request bodies or response headers. Vector destination `format_exception` now returns one secret-masked line of at most 500 characters without a traceback.
+User-facing HTTP failures use the handler's message when present. Otherwise, they report the failed request and its status or exception. The built-in parsers add a short detail only for JSON responses; custom parsers can supply a bounded detail for other formats. HTTP failure logs and `internal_message` may include a bounded, secret-masked error response excerpt, including after retries are exhausted. They do not include request bodies or response headers.
+
+Python source `check` and `check_section` results and end-of-sync failure summaries use `str()` rather than `repr()` for `AirbyteTracedException`, so they show the user message instead of internal diagnostics. Vector destination `format_exception` now returns one secret-masked line of at most 500 characters, including the exception type, without a traceback.
+
+When updating connector tests:
+
+- In `source-gitlab`, use a realistic fixture access token rather than the literal `token`. The handler message is now masked, so `token` also masks part of `access_token` in authored messages.
+- In `source-stripe`, assert the request status in `error.trace.error.internal_message` rather than `message` in the 400 and 403 cases in `test_customer_balance_transactions.py`.
+
+## Upgrading to 7.43–7.51
 
 ### Destinations apply the outbound request policy on Cloud
 

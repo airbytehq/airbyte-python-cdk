@@ -98,7 +98,7 @@ class AbstractSource(Source, ABC):
         if not check_succeeded:
             return AirbyteConnectionStatus(
                 status=Status.FAILED,
-                message=str(error) if isinstance(error, AirbyteTracedException) else repr(error),
+                message=self._check_error_message(error),
             )
         return AirbyteConnectionStatus(status=Status.SUCCEEDED)
 
@@ -121,9 +121,18 @@ class AbstractSource(Source, ABC):
         if not check_succeeded:
             return AirbyteConnectionStatus(
                 status=Status.FAILED,
-                message=str(error) if isinstance(error, AirbyteTracedException) else repr(error),
+                message=self._check_error_message(error),
             )
         return AirbyteConnectionStatus(status=Status.SUCCEEDED)
+
+    @staticmethod
+    def _check_error_message(error: Any) -> str:
+        if isinstance(error, AirbyteTracedException):
+            return (
+                str(error)
+                or "Something went wrong in the connector. See the logs for more details."
+            )
+        return repr(error)
 
     def read(
         self,

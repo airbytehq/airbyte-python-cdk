@@ -48,7 +48,9 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     ResponseAction,
 )
 from airbyte_cdk.sources.streams.http.error_handlers.response_summary import (
+    HANDLER_MESSAGE_MAX_CHARS,
     body_excerpt,
+    bounded_text,
     message_detail,
 )
 from airbyte_cdk.sources.streams.http.exceptions import (
@@ -437,7 +439,7 @@ class HttpClient:
         except BaseBackoffException as e:
             response_body = (
                 f" Response body: {body_excerpt(e.response)}"
-                if isinstance(e.response, requests.Response)
+                if isinstance(e.response, requests.Response) and not e.response.ok
                 else ""
             )
             self._logger.error(
@@ -451,7 +453,7 @@ class HttpClient:
 
             if is_rate_limited:
                 raise AirbyteTracedException(
-                    internal_message=f"Rate limit retry budget exhausted. Last exception: {e}{response_body}",
+                    internal_message=f"Rate limit retry budget exhausted.{response_body} Last exception: {e}",
                     message="API rate limit exceeded.",
                     failure_type=FailureType.transient_error,
                     exception=e,
@@ -459,7 +461,7 @@ class HttpClient:
                 )
 
             raise AirbyteTracedException(
-                internal_message=f"Exhausted available request attempts. Exception: {e}{response_body}",
+                internal_message=f"Exhausted available request attempts.{response_body} Exception: {e}",
                 message=f"Exhausted available request attempts. Please see logs for more details. Exception: {e}",
                 failure_type=e.failure_type or FailureType.system_error,
                 exception=e,
@@ -744,10 +746,10 @@ class HttpClient:
                     message = (
                         "API rejects the current OAuth access token and the token refresh failed."
                     )
-                if error_resolution.error_message:
-                    internal_message += (
-                        f" Error handler message: '{error_resolution.error_message}'"
-                    )
+                if handler_message := bounded_text(
+                    str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS
+                ):
+                    internal_message += f" Error handler message: '{handler_message}'"
                 self._logger.error(internal_message)
                 raise AirbyteTracedException(
                     internal_message=internal_message,
@@ -805,22 +807,26 @@ class HttpClient:
                 )
 
         if error_resolution.response_action == ResponseAction.FAIL:
-            message = redact_config_secrets(error_resolution.error_message or "")
             if response is not None:
-                if not message:
-                    message = redact_config_secrets(
-                        f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
-                    )
-                    if detail := message_detail(
-                        self._error_message_parser.parse_response_error_message, response
-                    ):
-                        message += f": {detail}"
-                internal_message = f"{message}. Response body: {body_excerpt(response)}"
+                failure = redact_config_secrets(
+                    f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
+                )
+                detail = message_detail(
+                    self._error_message_parser.parse_response_error_message,
+                    response,
+                    require_json=type(self._error_message_parser) is JsonErrorMessageParser,
+                )
+                internal_message = f"{failure} and error message: '{str(detail).removesuffix('.')}'. Response body: {body_excerpt(response)}"
+                if detail:
+                    failure += f": {detail}"
             else:
-                message = message or redact_config_secrets(
+                failure = internal_message = redact_config_secrets(
                     f"'{request.method}' request to '{request.url}' failed with exception: '{exc}'"
                 )
-                internal_message = message
+            message = (
+                bounded_text(str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS)
+                or failure
+            )
 
             self._logger.error(internal_message)
 
@@ -889,7 +895,7 @@ class HttpClient:
                         break
 
             error_message = (
-                error_resolution.error_message
+                bounded_text(str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS)
                 or f"Request to {request.url} failed with failure type {error_resolution.failure_type}, response action {error_resolution.response_action}."
             )
 

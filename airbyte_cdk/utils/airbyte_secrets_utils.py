@@ -72,6 +72,7 @@ def add_to_secrets(secret: str) -> None:
 
 def filter_secrets(string: str) -> str:
     """Filter secrets from a string by replacing them with ****."""
+    # Preserve the legacy API while calling the redactor directly in paths analyzed by CodeQL.
     return redact_config_secrets(string)
 
 
