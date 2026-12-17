@@ -2,6 +2,7 @@
 # Copyright (c) 2023 Airbyte, Inc., all rights reserved.
 #
 
+import itertools
 import json
 import logging
 from http import HTTPStatus
@@ -12,11 +13,21 @@ import pytest
 import requests
 from requests.exceptions import InvalidURL
 
-from airbyte_cdk.models import AirbyteLogMessage, AirbyteMessage, Level, SyncMode, Type
+from airbyte_cdk.models import (
+    AirbyteLogMessage,
+    AirbyteMessage,
+    AirbyteStateBlob,
+    ConfiguredAirbyteStream,
+    DestinationSyncMode,
+    Level,
+    SyncMode,
+    Type,
+)
+from airbyte_cdk.sources.connector_state_manager import ConnectorStateManager
 from airbyte_cdk.sources.message.repository import MessageRepository
 from airbyte_cdk.sources.streams import CheckpointMixin
 from airbyte_cdk.sources.streams.call_rate import APIBudget
-from airbyte_cdk.sources.streams.checkpoint import ResumableFullRefreshCursor
+from airbyte_cdk.sources.streams.checkpoint import CheckpointMode, ResumableFullRefreshCursor
 from airbyte_cdk.sources.streams.checkpoint.substream_resumable_full_refresh_cursor import (
     SubstreamResumableFullRefreshCursor,
 )
@@ -34,6 +45,8 @@ from airbyte_cdk.sources.streams.http.exceptions import (
 from airbyte_cdk.sources.streams.http.http_client import HttpClient
 from airbyte_cdk.sources.streams.http.requests_native_auth import TokenAuthenticator
 from airbyte_cdk.sources.streams.http.tcp_keepalive import TcpKeepaliveHTTPAdapter
+from airbyte_cdk.sources.utils.schema_helpers import InternalConfig
+from airbyte_cdk.sources.utils.slice_logger import DebugSliceLogger
 from airbyte_cdk.utils import AirbyteTracedException
 from airbyte_cdk.utils.airbyte_secrets_utils import update_secrets
 
@@ -1612,6 +1625,225 @@ def test_get_cursor(cursor_field, is_substream, expected_cursor):
     actual_cursor = stream.get_cursor()
 
     assert actual_cursor == expected_cursor
+
+
+class StubOverriddenReadRecordsHttpStream(HttpStream):
+    """Full refresh stream with one slice and no cursor_field that overrides read_records()"""
+
+    url_base = "https://test_base_url.com/"
+    primary_key = "id"
+
+    def path(self, **kwargs) -> str:
+        return "items"
+
+    def get_json_schema(self) -> Mapping[str, Any]:
+        return {"type": "object", "properties": {"id": {"type": "integer"}}}
+
+    def next_page_token(self, response: requests.Response) -> Optional[Mapping[str, Any]]:
+        return None
+
+    def parse_response(self, response: requests.Response, **kwargs) -> Iterable[Mapping]:
+        yield from response.json()
+
+    def read_records(self, *args, **kwargs) -> Iterable[StreamData]:
+        yield from super().read_records(*args, **kwargs)
+
+
+class StubOverriddenReadRecordsLegacyStateHttpStream(StubOverriddenReadRecordsHttpStream):
+    def get_updated_state(
+        self, current_stream_state: MutableMapping[str, Any], latest_record: Mapping[str, Any]
+    ) -> MutableMapping[str, Any]:
+        return {"id": latest_record["id"]}
+
+
+class StubOverriddenReadRecordsOwnCursorHttpStream(StubOverriddenReadRecordsHttpStream):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.cursor = ResumableFullRefreshCursor()
+
+
+class StubOverriddenReadRecordsCursorFieldHttpStream(StubOverriddenReadRecordsHttpStream):
+    cursor_field = "id"
+
+
+class StubOverriddenReadRecordsOwnStateHttpStream(StubOverriddenReadRecordsHttpStream):
+    """Stream that manages its own resumable full refresh state through the state getter and setter"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._own_state: MutableMapping[str, Any] = {}
+
+    @property
+    def state(self) -> MutableMapping[str, Any]:
+        return self._own_state
+
+    @state.setter
+    def state(self, value: MutableMapping[str, Any]) -> None:
+        self._own_state = value
+
+    def read_records(self, *args, **kwargs) -> Iterable[StreamData]:
+        yield from super().read_records(*args, **kwargs)
+        self._own_state = {"__ab_full_refresh_sync_complete": True}
+
+
+class StubOverriddenReadRecordsStateSequenceHttpStream(StubOverriddenReadRecordsHttpStream):
+    """Stream that sets its state to the next value of a fixed sequence after each read"""
+
+    def __init__(self, states_after_read: List[Optional[Mapping[str, Any]]], **kwargs):
+        super().__init__(**kwargs)
+        self._states_after_read = iter(states_after_read)
+
+    def read_records(self, *args, **kwargs) -> Iterable[StreamData]:
+        yield from super().read_records(*args, **kwargs)
+        self.state = next(self._states_after_read)
+
+
+class StubOverriddenReadRecordsStateSequenceCursorFieldHttpStream(
+    StubOverriddenReadRecordsStateSequenceHttpStream
+):
+    cursor_field = "id"
+
+
+def _read_full_refresh_stream(stream: HttpStream, max_messages: int) -> List[Any]:
+    configured_stream = ConfiguredAirbyteStream(
+        stream=stream.as_airbyte_stream(),
+        sync_mode=SyncMode.full_refresh,
+        destination_sync_mode=DestinationSyncMode.overwrite,
+    )
+    messages = stream.read(
+        configured_stream=configured_stream,
+        logger=logging.getLogger("airbyte"),
+        slice_logger=DebugSliceLogger(),
+        stream_state={},
+        state_manager=ConnectorStateManager(),
+        internal_config=InternalConfig(),
+    )
+    # The cap makes a stream that never ends fail the test instead of blocking it
+    return list(itertools.islice(messages, max_messages))
+
+
+@pytest.mark.parametrize(
+    "stream_class",
+    [
+        pytest.param(
+            StubOverriddenReadRecordsHttpStream,
+            id="test_overridden_read_records_without_cursor_or_state",
+        ),
+        pytest.param(
+            StubOverriddenReadRecordsLegacyStateHttpStream,
+            id="test_overridden_read_records_with_legacy_state_and_no_cursor_field",
+        ),
+        pytest.param(
+            StubOverriddenReadRecordsOwnCursorHttpStream,
+            id="test_overridden_read_records_with_own_cursor",
+        ),
+        pytest.param(
+            StubOverriddenReadRecordsOwnStateHttpStream,
+            id="test_overridden_read_records_with_own_state",
+        ),
+    ],
+)
+def test_full_refresh_read_of_stream_that_overrides_read_records_ends(requests_mock, stream_class):
+    """
+    A full refresh stream that overrides read_records() does not get the automatic resumable full refresh cursor, but it is
+    resumable because HttpStream has a state setter. When the stream never updates its state, it must be read one time and
+    the final state must mark the sync as complete. It must not be read again without end.
+    """
+    records = [{"id": 1}, {"id": 2}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = stream_class()
+
+    assert stream.is_resumable
+    assert stream._checkpoint_mode == CheckpointMode.RESUMABLE_FULL_REFRESH
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records
+    assert requests_mock.call_count == 1
+    # A slice log message is also an AirbyteMessage when the airbyte logger is at DEBUG, so select the state messages by type
+    state_messages = [
+        message
+        for message in messages
+        if isinstance(message, AirbyteMessage) and message.type == Type.STATE
+    ]
+    assert state_messages[-1].state.stream.stream_state == AirbyteStateBlob(
+        {"__ab_full_refresh_sync_complete": True}
+    )
+
+
+def _stream_states(messages: List[Any]) -> List[AirbyteStateBlob]:
+    return [
+        message.state.stream.stream_state
+        for message in messages
+        if isinstance(message, AirbyteMessage) and message.type == Type.STATE
+    ]
+
+
+def test_full_refresh_read_continues_when_stream_sets_state_back_to_empty(requests_mock):
+    """
+    A stream that sets its state back to {} changed its state, so the read must continue. The checkpoint reader must not
+    compare the next read with the state of an older read.
+    """
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    complete_state = {"__ab_full_refresh_sync_complete": True}
+    stream = StubOverriddenReadRecordsStateSequenceHttpStream(
+        states_after_read=[{"page": 1}, {}, complete_state]
+    )
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records * 3
+    assert requests_mock.call_count == 3
+    assert _stream_states(messages) == [
+        AirbyteStateBlob({"page": 1}),
+        AirbyteStateBlob({}),
+        AirbyteStateBlob(complete_state),
+        AirbyteStateBlob(complete_state),
+    ]
+
+
+def test_full_refresh_read_does_not_observe_none_state(requests_mock):
+    """A state of None is not a state change. The read ends after one read and the final state marks the sync as complete."""
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = StubOverriddenReadRecordsStateSequenceHttpStream(states_after_read=[None])
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records
+    assert requests_mock.call_count == 1
+    assert _stream_states(messages)[-1] == AirbyteStateBlob(
+        {"__ab_full_refresh_sync_complete": True}
+    )
+
+
+def test_incremental_read_does_not_observe_empty_state(requests_mock):
+    """Only the resumable full refresh reader gets an empty state. An incremental stream keeps its last state that is not empty."""
+    records = [{"id": 1}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = StubOverriddenReadRecordsStateSequenceCursorFieldHttpStream(states_after_read=[{}])
+    stream.state = {"id": 1}
+
+    assert stream._checkpoint_mode == CheckpointMode.INCREMENTAL
+
+    messages = _read_full_refresh_stream(stream, max_messages=50)
+
+    assert [message for message in messages if isinstance(message, Mapping)] == records
+    assert requests_mock.call_count == 1
+    assert _stream_states(messages) == [AirbyteStateBlob({"id": 1})]
+
+
+def test_incremental_stream_that_overrides_read_records_stays_incremental(requests_mock):
+    records = [{"id": 1}, {"id": 2}]
+    requests_mock.register_uri("GET", "https://test_base_url.com/items", json=records)
+    stream = StubOverriddenReadRecordsCursorFieldHttpStream()
+
+    assert stream.get_cursor() is None
+    assert stream._checkpoint_mode == CheckpointMode.INCREMENTAL
+    read_records = list(itertools.islice(stream.read_only_records(), 50))
+    assert [record for record in read_records if isinstance(record, Mapping)] == records
+    assert requests_mock.call_count == 1
 
 
 class _MinimalHttpStream(HttpStream):
