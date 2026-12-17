@@ -48,6 +48,8 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
     StateDelegatingStream as StateDelegatingStreamModel,
 )
 from airbyte_cdk.sources.declarative.parsers.custom_code_compiler import (
+    get_custom_component_class_names,
+    get_custom_component_namespace,
     get_registered_components_module,
 )
 from airbyte_cdk.sources.declarative.parsers.manifest_component_transformer import (
@@ -134,6 +136,12 @@ class ManifestDeclarativeSource(DeclarativeSource):
             if component_factory
             else ModelToComponentFactory(
                 emit_connector_builder_messages=emit_connector_builder_messages,
+                custom_component_namespaces=[
+                    namespace
+                    for namespace in [get_custom_component_namespace(type(self))]
+                    if namespace
+                ],
+                custom_component_class_names=get_custom_component_class_names(source_config),
                 max_concurrent_async_job_count=source_config.get("max_concurrent_async_job_count"),
             )
         )

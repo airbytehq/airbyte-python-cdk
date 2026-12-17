@@ -285,7 +285,11 @@ from unit_tests.sources.declarative.parsers.testing_components import (
     TestingSomeComponent,
 )
 
-factory = ModelToComponentFactory()
+# The custom components these tests build are defined in the test modules, so the tests treat
+# `unit_tests` as the package a connector would ship its components in.
+CUSTOM_COMPONENT_NAMESPACES = ["unit_tests"]
+
+factory = ModelToComponentFactory(custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES)
 
 resolver = ManifestReferenceResolver()
 
@@ -2589,7 +2593,9 @@ def test_create_record_expander_suppresses_incomplete_fetch_warning_only_for_cap
     selector_manifest = transformer.propagate_types_and_parameters(
         "", resolved_manifest["selector"], {}
     )
-    test_read_factory = ModelToComponentFactory(limit_pages_fetched_per_slice=2)
+    test_read_factory = ModelToComponentFactory(
+        limit_pages_fetched_per_slice=2, custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES
+    )
 
     selector = test_read_factory.create_component(
         model_type=RecordSelectorModel,
@@ -5317,7 +5323,9 @@ def test_create_default_stream_with_datetime_cursor_then_runs_state_migrations()
         ]
     )
     factory = ModelToComponentFactory(
-        emit_connector_builder_messages=True, connector_state_manager=connector_state_manager
+        custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES,
+        emit_connector_builder_messages=True,
+        connector_state_manager=connector_state_manager,
     )
     stream = factory.create_component(
         model_type=DeclarativeStreamModel,
@@ -5419,7 +5427,9 @@ def test_create_concurrent_cursor_from_perpartition_cursor_runs_state_migrations
         ]
     )
     factory = ModelToComponentFactory(
-        emit_connector_builder_messages=True, connector_state_manager=connector_state_manager
+        custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES,
+        emit_connector_builder_messages=True,
+        connector_state_manager=connector_state_manager,
     )
     stream = factory.create_component(
         model_type=DeclarativeStreamModel,
@@ -6229,7 +6239,7 @@ def test_api_budget_passed_to_custom_requester():
         },
     }
 
-    factory = ModelToComponentFactory()
+    factory = ModelToComponentFactory(custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES)
     factory.set_api_budget(manifest["api_budget"], input_config)
 
     custom_requester = factory.create_component(
@@ -6272,7 +6282,7 @@ def test_api_budget_does_not_override_custom_requester_default_value():
         },
     }
 
-    factory = ModelToComponentFactory()
+    factory = ModelToComponentFactory(custom_component_namespaces=CUSTOM_COMPONENT_NAMESPACES)
     factory.set_api_budget(manifest["api_budget"], input_config)
 
     custom_requester = factory.create_component(

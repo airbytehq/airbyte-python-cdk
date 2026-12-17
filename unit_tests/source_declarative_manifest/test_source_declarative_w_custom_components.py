@@ -46,7 +46,9 @@ def get_resource_path(file_name) -> str:
     return Path(__file__).parent.parent / "resources" / file_name
 
 
-def test_components_module_from_string() -> None:
+def test_components_module_from_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_VAR_ALLOW_CUSTOM_CODE, "true")
+
     # Call the function to get the module
     components_module: types.ModuleType = register_components_module_from_string(
         components_py_text=SAMPLE_COMPONENTS_PY_TEXT,
@@ -306,6 +308,28 @@ def test_register_components_from_file(
 
     # Verify the components were loaded correctly
     verify_components_loaded()
+
+
+@pytest.mark.parametrize("env_value", [None, "", "false", "0"])
+def test_components_module_from_string_requires_custom_code_enabled(
+    env_value: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The components text is executed, so the function checks the flag itself, whoever calls it."""
+    monkeypatch.delenv(ENV_VAR_ALLOW_CUSTOM_CODE, raising=False)
+    if env_value is not None:
+        monkeypatch.setenv(ENV_VAR_ALLOW_CUSTOM_CODE, env_value)
+    monkeypatch.delitem(sys.modules, "components", raising=False)
+    monkeypatch.delitem(sys.modules, "source_declarative_manifest.components", raising=False)
+
+    with pytest.raises(AirbyteCustomCodeNotPermittedError):
+        register_components_module_from_string(
+            components_py_text=SAMPLE_COMPONENTS_PY_TEXT,
+            checksums={"md5": _hash_text(SAMPLE_COMPONENTS_PY_TEXT, "md5")},
+        )
+
+    assert "components" not in sys.modules
+    assert "source_declarative_manifest.components" not in sys.modules
 
 
 def test_register_components_from_file_is_gated(
