@@ -475,6 +475,18 @@ def test_given_refresh_token_updater_writing_top_level_keys_when_check_then_the_
             "refresh_token",
             id="declared-top-level-path",
         ),
+        pytest.param(
+            {"access_token_config_path": ["access_token"]},
+            {"access_token": "check-only"},
+            "access_token",
+            id="declared-top-level-access-token-path",
+        ),
+        pytest.param(
+            {"token_expiry_date_config_path": ["token_expiry_date"]},
+            {"token_expiry_date": "check-only"},
+            "token_expiry_date",
+            id="declared-top-level-token-expiry-date-path",
+        ),
     ],
 )
 def test_given_an_override_of_a_key_the_refresh_token_updater_writes_under_then_manifest_is_rejected(
@@ -496,10 +508,57 @@ def test_given_an_override_of_a_key_the_refresh_token_updater_writes_under_then_
         state=None,
     )
 
-    with pytest.raises(AirbyteTracedException, match="writes refreshed tokens to") as raised:
+    # No request is mocked, so a guard that stops firing fails here instead of retrying a real request.
+    with (
+        HttpMocker(),
+        pytest.raises(AirbyteTracedException, match="writes refreshed tokens to") as raised,
+    ):
         source.check(logger, _CONFIG_WITH_SINGLE_USE_REFRESH_TOKEN)
     assert raised.value.failure_type == FailureType.system_error
     assert f"['{clashing_key}']" in raised.value.message
+
+
+def test_given_every_updater_path_top_level_when_credentials_is_overridden_then_check_succeeds(
+    capsys,
+):
+    """With every path declared at the top level, the updater writes nothing under `credentials`, so an
+    override of it is not a clash: the guard must not reject what it cannot lose."""
+    config = {**deepcopy(_CONFIG_WITH_SINGLE_USE_REFRESH_TOKEN), "refresh_token": "old_refresh"}
+    manifest = _manifest_with_refresh_token_updater(
+        {
+            "type": "CheckStream",
+            "stream_names": ["items"],
+            "config_overrides": {
+                "resource": "check-only",
+                "credentials": {**config["credentials"], "only_in_overrides": True},
+            },
+        },
+        refresh_token_updater={
+            "access_token_config_path": ["access_token"],
+            "refresh_token_config_path": ["refresh_token"],
+            "token_expiry_date_config_path": ["token_expiry_date"],
+        },
+    )
+    manifest["streams"][0]["retriever"]["requester"]["authenticator"]["refresh_token"] = (
+        "{{ config['refresh_token'] }}"
+    )
+    source = ConcurrentDeclarativeSource(
+        source_config=manifest, config=config, catalog=None, state=None
+    )
+
+    with HttpMocker() as http_mocker:
+        _mock_token_refresh(http_mocker)
+        http_mocker.get(
+            HttpRequest(url="https://api.test.com/check-only"),
+            HttpResponse(body=json.dumps([{"id": 1}])),
+        )
+
+        assert source.check(logger, config).status == Status.SUCCEEDED
+
+    emitted_configs = _emitted_connector_configs(capsys.readouterr().out)
+    assert len(emitted_configs) == 1
+    assert emitted_configs[0]["credentials"] == _CONFIG_WITH_SINGLE_USE_REFRESH_TOKEN["credentials"]
+    assert emitted_configs[0]["refresh_token"] == "new_refresh"
 
 
 def test_given_no_refresh_token_updater_when_config_overrides_then_manifest_is_accepted():

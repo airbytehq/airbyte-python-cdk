@@ -59,6 +59,9 @@ from airbyte_cdk.sources.declarative.models.declarative_component_schema import 
     DeclarativeStream as DeclarativeStreamModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
+    RefreshTokenUpdater as RefreshTokenUpdaterModel,
+)
+from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
     Spec as SpecModel,
 )
 from airbyte_cdk.sources.declarative.models.declarative_component_schema import (
@@ -178,11 +181,14 @@ class ConcurrentDeclarativeSource(Source):
     )
 
     # The config paths a `refresh_token_updater` writes to, with the defaults `RefreshTokenUpdater`
-    # declares for them.
+    # declares for them. Read from the generated model so they cannot drift from the schema.
     _REFRESH_TOKEN_UPDATER_CONFIG_PATHS: Mapping[str, List[str]] = {
-        "access_token_config_path": ["credentials", "access_token"],
-        "refresh_token_config_path": ["credentials", "refresh_token"],
-        "token_expiry_date_config_path": ["credentials", "token_expiry_date"],
+        path_field: RefreshTokenUpdaterModel.__fields__[path_field].default
+        for path_field in (
+            "access_token_config_path",
+            "refresh_token_config_path",
+            "token_expiry_date_config_path",
+        )
     }
 
     def __init__(
