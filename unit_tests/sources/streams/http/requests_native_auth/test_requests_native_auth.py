@@ -1541,10 +1541,33 @@ class TestSingleUseRefreshTokenOauth2Authenticator:
         assert connector_config["credentials"]["access_token"] == "new_access_token"
         assert connector_config["credentials"]["refresh_token"] == "new_refresh_token"
 
-    def test_given_ok_error_response_with_tokens_then_tokens_are_redacted(
-        self, connector_config, requests_mock
+    @pytest.mark.parametrize(
+        "status_code, response_text",
+        [
+            pytest.param(
+                200,
+                '{"error": "bad_refresh_token", "access_token": "leaked/access/token",'
+                ' "refresh_token": "leaked/refresh/token"}',
+                id="ok_status",
+            ),
+            pytest.param(
+                200,
+                '{"error": "bad_refresh_token", "access_token": "leaked\\/access\\/token",'
+                ' "refresh_token": "leaked\\/refresh\\/token"}',
+                id="ok_status_json_escaped_slashes",
+            ),
+            pytest.param(
+                400,
+                '{"error": "bad_refresh_token", "access_token": "leaked\\/access\\/token",'
+                ' "refresh_token": "leaked\\/refresh\\/token"}',
+                id="error_status_json_escaped_slashes",
+            ),
+        ],
+    )
+    def test_given_error_response_with_tokens_then_tokens_are_redacted(
+        self, connector_config, requests_mock, status_code, response_text
     ):
-        """Tokens in a 2xx error body must not reach the DEBUG log or the internal message."""
+        """Tokens in an error body must not reach the DEBUG log or the error messages."""
         message_repository = Mock()
         authenticator = SingleUseRefreshTokenOauth2Authenticator(
             connector_config,
@@ -1552,28 +1575,27 @@ class TestSingleUseRefreshTokenOauth2Authenticator:
             client_id=connector_config["credentials"]["client_id"],
             client_secret=connector_config["credentials"]["client_secret"],
             message_repository=message_repository,
-            refresh_token_error_status_codes=(200,),
+            refresh_token_error_status_codes=(status_code,),
             refresh_token_error_key="error",
             refresh_token_error_values=("bad_refresh_token",),
         )
         requests_mock.post(
             "https://refresh_endpoint.com",
-            status_code=200,
-            json={
-                "error": "bad_refresh_token",
-                "access_token": "leaked_access_token_value",
-                "refresh_token": "leaked_refresh_token_value",
-            },
+            status_code=status_code,
+            text=response_text,
+            headers={"Content-Type": "application/json"},
         )
 
         with pytest.raises(AirbyteTracedException) as exc_info:
             authenticator.refresh_and_set_access_token()
 
+        assert "bad_refresh_token" in exc_info.value.internal_message
         logged = [str(call.args[1]()) for call in message_repository.log_message.call_args_list]
         assert logged
         for text in [exc_info.value.internal_message, exc_info.value.message, *logged]:
-            assert "leaked_access_token_value" not in text
-            assert "leaked_refresh_token_value" not in text
+            for token in ("access", "refresh"):
+                assert f"leaked/{token}/token" not in text
+                assert f"leaked\\/{token}\\/token" not in text
 
     def test_given_list_response_and_a_listed_ok_status_then_token_is_refreshed(
         self, connector_config, requests_mock

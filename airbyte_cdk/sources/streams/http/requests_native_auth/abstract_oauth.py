@@ -387,10 +387,21 @@ class AbstractOauth2Authenticator(AuthBase):
         """
         if exception.response is None:
             return self._redact_credentials(str(exception))
-        body = self._truncate(
-            self._redact_credentials(exception.response.text),
-            _PROVIDER_ERROR_RESPONSE_MAX_LENGTH,
-        )
+        text = exception.response.text
+        try:
+            content = exception.response.json()
+            if isinstance(content, (dict, list)):
+                # Re-serialized from the parsed body: token fields are masked by name, and a JSON
+                # escape in the raw text (e.g. `\/` for `/`) cannot hide a registered secret.
+                text = dumps(
+                    self._redact_token_fields(
+                        content, {self.get_access_token_name(), self.get_refresh_token_name()}
+                    )
+                )
+        except Exception:
+            # Never let redaction itself fail the error path we are already in.
+            pass
+        body = self._truncate(self._redact_credentials(text), _PROVIDER_ERROR_RESPONSE_MAX_LENGTH)
         return f"HTTP {exception.response.status_code}: {body}"
 
     def _wrap_refresh_token_exception(
