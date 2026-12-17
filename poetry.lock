@@ -1305,107 +1305,103 @@ langdetect = ["langdetect (>=1.0.0)"]
 
 [[package]]
 name = "ddtrace"
-version = "3.16.0"
+version = "4.17.3"
 description = "Datadog APM client library"
 optional = true
-python-versions = ">=3.8"
+python-versions = "<3.16,>=3.9"
 groups = ["main"]
 markers = "extra == \"manifest-server\""
 files = [
-    {file = "ddtrace-3.16.0-cp310-cp310-macosx_12_0_arm64.whl", hash = "sha256:fa4590b3f3feb8ed7035c3577e6eb03bf2f11ae42d1ae681bc1b66e68c43e83e"},
-    {file = "ddtrace-3.16.0-cp310-cp310-macosx_12_0_x86_64.whl", hash = "sha256:55fd4265637c505509de5dafe19080ea2499270d7710397d7eb1974d0a48baa3"},
-    {file = "ddtrace-3.16.0-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:063fc00ebec059a6ce6b53c31749bfdb46416007c442b13d283a88b041dc5e08"},
-    {file = "ddtrace-3.16.0-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:589dd300c965d86442825e68acfd7f069088c2d9c7c95cef1dff831e8f9696d6"},
-    {file = "ddtrace-3.16.0-cp310-cp310-manylinux_2_28_i686.whl", hash = "sha256:02e8a83d0fad9f935110b67e14ccd0b5db276d042167f311533e9cb4b3621677"},
-    {file = "ddtrace-3.16.0-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:5f6f262ec2f315880406d2af06472685a98d1ff5f2d57f88089cfe16a91bc82f"},
-    {file = "ddtrace-3.16.0-cp310-cp310-musllinux_1_2_i686.whl", hash = "sha256:a831d5f5b122156ee64e3427e56a59c97b9e3642917f9447337271ea26cbaa6b"},
-    {file = "ddtrace-3.16.0-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:88f65ee38597927f16d9b4b38f50d33233f6d0fe8398b3e28863b91c6c1ad864"},
-    {file = "ddtrace-3.16.0-cp310-cp310-win32.whl", hash = "sha256:65c11e54191b140ac029e7001c7e18f6faf82ace59b8c3166d615a129fea0bb3"},
-    {file = "ddtrace-3.16.0-cp310-cp310-win_amd64.whl", hash = "sha256:016af666f116af360aca816bbc05706156b7340a7715eecbc381055d6484309b"},
-    {file = "ddtrace-3.16.0-cp311-cp311-macosx_12_0_arm64.whl", hash = "sha256:3f8ff171c9f624e972726102101be0ddb672404b21749c11c7406f518de728fb"},
-    {file = "ddtrace-3.16.0-cp311-cp311-macosx_12_0_x86_64.whl", hash = "sha256:0699f1aa7cdbe6a891ce07edd6cb0a4983626bf0d28d1263f6235b9de9f7632f"},
-    {file = "ddtrace-3.16.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0f521557c655db05a1f189535bbec1aff0f03221c287fec01098c9e872b82a0f"},
-    {file = "ddtrace-3.16.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d6ad3d2ff982b17716122acb9d027577f3385a43952669f67cf7677736706ba8"},
-    {file = "ddtrace-3.16.0-cp311-cp311-manylinux_2_28_i686.whl", hash = "sha256:3a27f2343cbf9e2d7d25b1cb3d801002939ea47416acfe6aee50651944b732ad"},
-    {file = "ddtrace-3.16.0-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:47fc72d41dfe523e1b0beb0bfd2dbf6665fc36a6aaf8297e18b2548224551a54"},
-    {file = "ddtrace-3.16.0-cp311-cp311-musllinux_1_2_i686.whl", hash = "sha256:7e883a7e436ce9510186f4e587d6a27f5ea869e09a14306578aa09d0b3b72556"},
-    {file = "ddtrace-3.16.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:1a0bb0e7f92ecc58fb3b031af0928d92b6404192d7882cd53c39dd157ee09f53"},
-    {file = "ddtrace-3.16.0-cp311-cp311-win32.whl", hash = "sha256:b23a2c7f143e46b848e499be6a527f634153337e021d66d9bc038c4bf7aa0e10"},
-    {file = "ddtrace-3.16.0-cp311-cp311-win_amd64.whl", hash = "sha256:37b01bf21c7d3ccf7aa3e8da2e0b945fd54a653f0d732231bb07e220a411f213"},
-    {file = "ddtrace-3.16.0-cp311-cp311-win_arm64.whl", hash = "sha256:ce21fd9c9b25cc94c92bef97b33e825b09506e0ab3a6c18c43f5bbfd943fca55"},
-    {file = "ddtrace-3.16.0-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:25d5901a9581f21d4329749a79019ae43844ef2a04bc12dfc43a26307782a866"},
-    {file = "ddtrace-3.16.0-cp312-cp312-macosx_12_0_x86_64.whl", hash = "sha256:1678699ae42d9727bccc1410c819226da4c9c6c60dc496cb2ca6ae3b11e7cf2c"},
-    {file = "ddtrace-3.16.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:60da7149c53c92aad696684ca0a492263f67818986482acc0091d0a404469d79"},
-    {file = "ddtrace-3.16.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:fa66cd33d290f01462fa5f428cad420619dde4b5de6b57ba23a6b2c41c7ee7cb"},
-    {file = "ddtrace-3.16.0-cp312-cp312-manylinux_2_28_i686.whl", hash = "sha256:74814f0657443e4d5e8325c09e76bc2690e9edaa8267c210d319cbc1ed14d3dc"},
-    {file = "ddtrace-3.16.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:d341336b2bd6ab88ff6bc25563a5cc7494a38bc3aee3b1265b52b3dae7f96ed6"},
-    {file = "ddtrace-3.16.0-cp312-cp312-musllinux_1_2_i686.whl", hash = "sha256:4deb6563312f420ee477bb60395517274712931a7435505927d3fb0c88edbd9a"},
-    {file = "ddtrace-3.16.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:439fcb2483365d14e46b1ec200dba0a02b0bbbada7aa4c0caf84319c17017c49"},
-    {file = "ddtrace-3.16.0-cp312-cp312-win32.whl", hash = "sha256:785a155ea3df8309af25b24d5707c8ff44eeaa81b92bb8ca927f6b9fbd198228"},
-    {file = "ddtrace-3.16.0-cp312-cp312-win_amd64.whl", hash = "sha256:8262f4791a1c70b875e5947202bc11b273c14090b87f79911aa12635214d4c6e"},
-    {file = "ddtrace-3.16.0-cp312-cp312-win_arm64.whl", hash = "sha256:5bd780182492da91d53f56bd5df7067262dea22ec0ccd2f4096256bddb091b34"},
-    {file = "ddtrace-3.16.0-cp313-cp313-macosx_12_0_arm64.whl", hash = "sha256:ebd0ad03e49e677451326315722541c73c82e95a233f6d3c0099fa42079dcfea"},
-    {file = "ddtrace-3.16.0-cp313-cp313-macosx_12_0_x86_64.whl", hash = "sha256:2e4911995616bb0674355d65a9b8476c19155ec0d74d8969c99a049124181797"},
-    {file = "ddtrace-3.16.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:25a8ebbd29feea4456e1a30bdd6f9c5d3bf51ca2478186d7c4234db7c54e4ac8"},
-    {file = "ddtrace-3.16.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2c467dc886ca2c02aa86b82fcb5aa2765dd628b5416fabf03b2765876c5ccf76"},
-    {file = "ddtrace-3.16.0-cp313-cp313-manylinux_2_28_i686.whl", hash = "sha256:571de0358135c242ab58652128c34bac9a5e326e008653c7b635924003a924be"},
-    {file = "ddtrace-3.16.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:5a019c3e0e926d57619c1c667b9bf498c9c5a13e98b9e8a1dcf7d47572a79fbd"},
-    {file = "ddtrace-3.16.0-cp313-cp313-musllinux_1_2_i686.whl", hash = "sha256:15a4c5e53fc59d9f0963f1f3a05688a18ce69007e7412357173c00c64df63e17"},
-    {file = "ddtrace-3.16.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:e80df7b13ceb689aca6e4fdb9deac5bccc97e2119f8aced9669589909ebd452b"},
-    {file = "ddtrace-3.16.0-cp313-cp313-win32.whl", hash = "sha256:adf62017d0bd93cc4e7027a9581d55c9e722ee82a798224009fe7ff90d9e0c43"},
-    {file = "ddtrace-3.16.0-cp313-cp313-win_amd64.whl", hash = "sha256:b11c98b590da73a8b74e85914de83ec346d596550aa97f9fe99661aeba296616"},
-    {file = "ddtrace-3.16.0-cp313-cp313-win_arm64.whl", hash = "sha256:aa8b64da1090fe2948f4209d387fa698cd60648188e892cd24591b78cd689d30"},
-    {file = "ddtrace-3.16.0-cp314-cp314-macosx_12_0_arm64.whl", hash = "sha256:fe08163cd8d0923a15502e94b7f4a15b376eb6d520d2d03647393995b8506295"},
-    {file = "ddtrace-3.16.0-cp314-cp314-macosx_12_0_x86_64.whl", hash = "sha256:472267c94f53eae2d7cee32a44448f4e74b52cf7950262c1aa2cf8e9545dff07"},
-    {file = "ddtrace-3.16.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a1e4cbf47b367b95f20d25ceaa3e585a7e2e3af267c203cc9850c71c0f110076"},
-    {file = "ddtrace-3.16.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8d8304a04e5a885a5d31ce13621eadc72349aa11ada834d00cf5251f4654fd5d"},
-    {file = "ddtrace-3.16.0-cp314-cp314-manylinux_2_28_i686.whl", hash = "sha256:81f07be2c0987c89d5dd4bd49437f09eaf387c2d8d7d4d56f8a3ea53de892b71"},
-    {file = "ddtrace-3.16.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:4ba580a93552cb9a63541db59bdbdfe5a47e62f10f84afb30eb5ead11300d723"},
-    {file = "ddtrace-3.16.0-cp314-cp314-musllinux_1_2_i686.whl", hash = "sha256:ea97c9017b47c2b394cee85223f4ac9cc0e80d96cd8c73bc75d13d5b5401135e"},
-    {file = "ddtrace-3.16.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:effb026929d63c2045a5f69fecf71443bd2f1784d050d2166d7044ead4272c59"},
-    {file = "ddtrace-3.16.0-cp314-cp314-win32.whl", hash = "sha256:4c7f47dcb4d7ea2d6c88eeb4c9fc6ab437d4169e4430c483525ecc71a7c191f1"},
-    {file = "ddtrace-3.16.0-cp314-cp314-win_amd64.whl", hash = "sha256:ec6df9b08df5fed7fbeeb8e0b1227adfe0d12d6d146de92835742987c415f918"},
-    {file = "ddtrace-3.16.0-cp314-cp314-win_arm64.whl", hash = "sha256:c1fb81580872756c31e1d5ac765a0cca46e957af32d7370dcdc07e1a3b6882aa"},
-    {file = "ddtrace-3.16.0-cp38-cp38-macosx_12_0_arm64.whl", hash = "sha256:39cf476a8ecc6123a5b3533ce4a3918fbde6829045923ebe8b59f8caef714b9a"},
-    {file = "ddtrace-3.16.0-cp38-cp38-macosx_12_0_x86_64.whl", hash = "sha256:0d24061ff044d979adec51ca638e6343f597937077b1e3d04934603df4b066c2"},
-    {file = "ddtrace-3.16.0-cp38-cp38-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:62f28da697afef7ca92e4fd5a153529d8532e0bdf0aa281914cac48a96a5686b"},
-    {file = "ddtrace-3.16.0-cp38-cp38-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:87db8cf330d7f168bef9f204dceb72b8936d21fd573892d62b75214ae0dda2cd"},
-    {file = "ddtrace-3.16.0-cp38-cp38-manylinux_2_28_i686.whl", hash = "sha256:0cae203637b9b44bc78e741acefba6c990d048445e7d214928849f54b27a6023"},
-    {file = "ddtrace-3.16.0-cp38-cp38-musllinux_1_2_aarch64.whl", hash = "sha256:f349442ef1f60e094ea39dc36e7732526c89d733e6c1041bf9cd86b67f1643c7"},
-    {file = "ddtrace-3.16.0-cp38-cp38-musllinux_1_2_i686.whl", hash = "sha256:343d90a065f7a3dbbb8acca9212b00dee4c47065b0e99fe356255d82511f52a3"},
-    {file = "ddtrace-3.16.0-cp38-cp38-musllinux_1_2_x86_64.whl", hash = "sha256:2ad8f210997a27fa7171daeb69dc735b5206bc10ea5cc9ac708127a792912e9e"},
-    {file = "ddtrace-3.16.0-cp38-cp38-win32.whl", hash = "sha256:01bd0414a8935da4b9a42213ef6f6b85ff0da87ed87b1856e037d9a9b2adc796"},
-    {file = "ddtrace-3.16.0-cp38-cp38-win_amd64.whl", hash = "sha256:763b29799b37724f1749143a6efe99e34bc7d47c12b310dff08e15c248b1a30f"},
-    {file = "ddtrace-3.16.0-cp39-cp39-macosx_12_0_arm64.whl", hash = "sha256:564a1a39885d1d255cb3d47f607a73f0b4c0970089ede8ad88f9e6dd67b9fedd"},
-    {file = "ddtrace-3.16.0-cp39-cp39-macosx_12_0_x86_64.whl", hash = "sha256:4c4c59aca0de615fe058a488a6fdd767fdaa3a5c19303865105f44ac7c07e7c5"},
-    {file = "ddtrace-3.16.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f13b1d49ab34c0443368e56eefa049621226e1884d37241b951dc024377d7d5e"},
-    {file = "ddtrace-3.16.0-cp39-cp39-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b39fee266695c25589f22b14693badda8ffa89583f50f52e327caa4cd159a42b"},
-    {file = "ddtrace-3.16.0-cp39-cp39-manylinux_2_28_i686.whl", hash = "sha256:ce4b55b6437b74a133dbb5e68710efb8c28dab98968a639948c0e7cca2b8987a"},
-    {file = "ddtrace-3.16.0-cp39-cp39-musllinux_1_2_aarch64.whl", hash = "sha256:a152d001760749ce1b331cbb5f002cbd7cbdf7ee02d067afcbb62157b3599e38"},
-    {file = "ddtrace-3.16.0-cp39-cp39-musllinux_1_2_i686.whl", hash = "sha256:215c1cf6f19d18ba44352960aed2dbc307c1bf3e77584baed656e0c9d20829fd"},
-    {file = "ddtrace-3.16.0-cp39-cp39-musllinux_1_2_x86_64.whl", hash = "sha256:171e06b37d63db7d3b144a07c29df6f1968758355d7fb83902ee52971777df09"},
-    {file = "ddtrace-3.16.0-cp39-cp39-win32.whl", hash = "sha256:169d808d9eae389ab6cffcd8a79506b25533f98a4356e77186a7fff4f4a94c45"},
-    {file = "ddtrace-3.16.0-cp39-cp39-win_amd64.whl", hash = "sha256:89594ee8b24f91c877d62f11b76e05dd39adac0241917476b339215ecbc84700"},
-    {file = "ddtrace-3.16.0.tar.gz", hash = "sha256:90e41d27a86ed8f9bd8231cfd82c52a0a6bebd6447c59933b8275e421f9e6e58"},
+    {file = "ddtrace-4.17.3-cp310-cp310-macosx_14_0_arm64.whl", hash = "sha256:15cb6ea460cb896937ed0b7d73ef9ee028d785b4a310c91d6710857e5d64c8c8"},
+    {file = "ddtrace-4.17.3-cp310-cp310-macosx_14_0_x86_64.whl", hash = "sha256:e41896d21e3c51c2922f921ac5a4d155e7c605f77e2749de5395b3d451fe1cb2"},
+    {file = "ddtrace-4.17.3-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:203fcd1b119f4e847b896afbcf38cedbf72c50cf5e81045e0c09684eb36d372a"},
+    {file = "ddtrace-4.17.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9bbf0c258028eb158b44315b0af30acec664fe54d016dfeb082277289f9a553a"},
+    {file = "ddtrace-4.17.3-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:ef71f86cfff4b11989c1f187d1c19219577055171dfaf5991404b156c04fff1f"},
+    {file = "ddtrace-4.17.3-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:1328f93ff3a75ae7c7fee7aa649d2369c7de2df2f6773b7c37138a5e1ebb4541"},
+    {file = "ddtrace-4.17.3-cp310-cp310-win32.whl", hash = "sha256:33d54b113620ec994ae3eb54c2fe77c9c4cdafe65c4c2e56d919f7b0461767bb"},
+    {file = "ddtrace-4.17.3-cp310-cp310-win_amd64.whl", hash = "sha256:6403c818553cff42f13422fcabb88389410e129da01e8a2fea05b3f6eb74e00a"},
+    {file = "ddtrace-4.17.3-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:5bf5b33acc7dc2bb380ab753ebb9eabd75f1a4e5d0a5912b93f6166e60144470"},
+    {file = "ddtrace-4.17.3-cp311-cp311-macosx_14_0_x86_64.whl", hash = "sha256:e80ff8e79b0d96ba3fe0a16dbbb22c61a8eff38a8265fa2100f539d6abbe3dd7"},
+    {file = "ddtrace-4.17.3-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:dfb1b532bf8574fd9f0ee7e74c2d13b7efd0ab821a585a306479853aa32af391"},
+    {file = "ddtrace-4.17.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c30902521bb13954e8c39610ba96e881e99ce367d3b40da3ba1b44a03b249a18"},
+    {file = "ddtrace-4.17.3-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:3b1c96bb64d924518ddc97d92abdfba58a27073182d84c91849f871b2e979285"},
+    {file = "ddtrace-4.17.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:9d97f9256f22d1b8e0b49862b57eccd0bdc49f391c770e2dffdcaa0264564078"},
+    {file = "ddtrace-4.17.3-cp311-cp311-win32.whl", hash = "sha256:7179413cc1313638bd7ddae1127dbb4484462308a93cd818a78415fa3ac185c7"},
+    {file = "ddtrace-4.17.3-cp311-cp311-win_amd64.whl", hash = "sha256:ac5e07f0fceec47380bb99da1dfe0a2a087967a725c31a830ea4e24460791cd7"},
+    {file = "ddtrace-4.17.3-cp311-cp311-win_arm64.whl", hash = "sha256:2f8c62070f0f487b51c3595cac0f77f0e4fd5e1755e8302e9563ac9c0c0de207"},
+    {file = "ddtrace-4.17.3-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:3810ee917b05d433ecc7bcabeef1f3030d79ca157fb884795c1d17b3cb07360a"},
+    {file = "ddtrace-4.17.3-cp312-cp312-macosx_14_0_x86_64.whl", hash = "sha256:a825b1abf050ab3b36737cedc079b23e0264e61a2b0d56e103d82925f5de2a33"},
+    {file = "ddtrace-4.17.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7c3bfbe92cbb3856721120fa72f1a9b5882e48b24e58aa9caad5e38e70e7fc4f"},
+    {file = "ddtrace-4.17.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:49e67b0caf6a834b2fcf8e5a53595a14970f40fff102f20117ef9d9bae5ef33b"},
+    {file = "ddtrace-4.17.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:73d0e08cff13f0459590c343bc72707dd764b6f127b80b6d01a3b646d3dd0df6"},
+    {file = "ddtrace-4.17.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:05ede1da41290e198475d349ad428946c290b6041ea921edbb2c8b4d8adb8fcb"},
+    {file = "ddtrace-4.17.3-cp312-cp312-win32.whl", hash = "sha256:8786f029a7fb18da66af5e5fdaef44c5770b10c2cf94fba933ef5c392e531455"},
+    {file = "ddtrace-4.17.3-cp312-cp312-win_amd64.whl", hash = "sha256:568de09437d8b8794944140d32c9a4f0bc10d7618324f23f67d40a43903d6b29"},
+    {file = "ddtrace-4.17.3-cp312-cp312-win_arm64.whl", hash = "sha256:cc26f9b81ddc1af7cb41054cce08ebdc8c5a65f5c1eddfd7ed45481303eb2447"},
+    {file = "ddtrace-4.17.3-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:c483098c46a2f2535e83da859bde033e13c7ae958987e2d721816fd70a9b09ef"},
+    {file = "ddtrace-4.17.3-cp313-cp313-macosx_14_0_x86_64.whl", hash = "sha256:303e4ef6d278b3a40a55257bc9498b1bb869eef8fe77325b4f65974450ba7046"},
+    {file = "ddtrace-4.17.3-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:cf7238e6fe7c908d4c0a608b814978be848f2a7c636fcd63d90cd0f753400e45"},
+    {file = "ddtrace-4.17.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d5b8092bfcc4d199fce9295850865547c23ea4b5bb1db9af5ab5067457c01814"},
+    {file = "ddtrace-4.17.3-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:b9b7031d58cb1e0946d2327dbee4f7c573405ad5d9e2d7a962dd8e404c7876e5"},
+    {file = "ddtrace-4.17.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:237eb2a76eafa7430356e7a58e64e7061ca50ed76d508e8d78c5a53e732af579"},
+    {file = "ddtrace-4.17.3-cp313-cp313-win32.whl", hash = "sha256:50531fe23c5bc2fe9c7c67d7d04e6b56114bae97d93eae5109f6d1ce404758f3"},
+    {file = "ddtrace-4.17.3-cp313-cp313-win_amd64.whl", hash = "sha256:0d6965bc36052c191d1b4109c45d6b99c8a683b5af86eddabd42620821a3dde9"},
+    {file = "ddtrace-4.17.3-cp313-cp313-win_arm64.whl", hash = "sha256:d64420c9e93312e63afda0c32a846634eb2c8a37d73207c8bb5e78a113933ce5"},
+    {file = "ddtrace-4.17.3-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:f4886da866bed542a82391ed5724ded278c6aa35e9490a69b8dab05c901ff448"},
+    {file = "ddtrace-4.17.3-cp314-cp314-macosx_14_0_x86_64.whl", hash = "sha256:512cc8fc2898b52b986f095ab1f77aff022ff209d1ccb48307b330e9df557f0a"},
+    {file = "ddtrace-4.17.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:301afbb111ebb61a3451329fcff03ef1b9017af9120ec7410371adc74adc7dbb"},
+    {file = "ddtrace-4.17.3-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4f81d7cbe52699534bead9d8010730e0704b9bd2daa5218377e2d3b67f16063e"},
+    {file = "ddtrace-4.17.3-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:9bbd952132d74cad4394bdd019dad07eae2797534af00354cbffaeba9cdacfc6"},
+    {file = "ddtrace-4.17.3-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:b2c1e42417417f0b0a300310e6afb0190900697ca2405773b8c112fa2e1db16f"},
+    {file = "ddtrace-4.17.3-cp314-cp314-win32.whl", hash = "sha256:7da31e6df18849c80d388d664ac6730e01a2126244345e7df04aa20d090bb005"},
+    {file = "ddtrace-4.17.3-cp314-cp314-win_amd64.whl", hash = "sha256:348f86ee1d0c1cac26c6954a251769f45ab68859883fd2218b150c074eb31255"},
+    {file = "ddtrace-4.17.3-cp314-cp314-win_arm64.whl", hash = "sha256:cf245c30d10ef761e9c83e58b0f0837636c10527590d177380ba5490d05e308d"},
+    {file = "ddtrace-4.17.3-cp315-cp315-macosx_14_0_arm64.whl", hash = "sha256:bb6ddd43c184231eb89ad62c508554151bf5ef91a9c7aaaba17bf984ff372b95"},
+    {file = "ddtrace-4.17.3-cp315-cp315-macosx_14_0_x86_64.whl", hash = "sha256:496be383797e485540a169d6edcc51ad2e0d38930e40560b51411cfbff5a901e"},
+    {file = "ddtrace-4.17.3-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:724093e073989d2e9d41723eb72c70dfb90a7d9ed5cabdf6d18bed73dcc5562a"},
+    {file = "ddtrace-4.17.3-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:fec0b0b70011b4a00c23b795e70608a66353f16c069d1856e0f89d93e8251d4e"},
+    {file = "ddtrace-4.17.3-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:f5004d5c1fc319b20c416899c776ca7326d0b5d521cdccff665b6416ca60ec21"},
+    {file = "ddtrace-4.17.3-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:c12ae2fd14a3948858f74d681acdf1009c374c55b0ab8f676417df5f22488c6c"},
+    {file = "ddtrace-4.17.3-cp39-cp39-macosx_14_0_arm64.whl", hash = "sha256:3b10b48b9f76ce1dae25f99df9a8be02e8fd2ac64050eee56394feebb50e7062"},
+    {file = "ddtrace-4.17.3-cp39-cp39-macosx_14_0_x86_64.whl", hash = "sha256:5562e19282aaafe8053572f45d93016672e9a8c31760cbc76f1e1871c33dddf5"},
+    {file = "ddtrace-4.17.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d6e4d162ce627f36362aade95985cdc6891bf7da82df079e1b1dc00abe0e014f"},
+    {file = "ddtrace-4.17.3-cp39-cp39-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4fdcc8b89d156016c85a9187e1cbd3b6b0fb68bfe5576a2468cc08a07fe9acde"},
+    {file = "ddtrace-4.17.3-cp39-cp39-musllinux_1_2_aarch64.whl", hash = "sha256:943a24d92370df0c2e4aa63703a9443bca999cf4ff8cd5bcc01506108d112b02"},
+    {file = "ddtrace-4.17.3-cp39-cp39-musllinux_1_2_x86_64.whl", hash = "sha256:dc96fc02849b427c8daa79c74f715f431d9e8055e75f1507606e107d8f02fbdd"},
+    {file = "ddtrace-4.17.3-cp39-cp39-win32.whl", hash = "sha256:10129f0a8dee324d3d71e8dfb4b7e9655bea4bfca0841a7993514c6b0709bdc8"},
+    {file = "ddtrace-4.17.3-cp39-cp39-win_amd64.whl", hash = "sha256:d504c536bc53c5aac61ff4993f738b17ea84032af9827a6fee60c377a488ed21"},
+    {file = "ddtrace-4.17.3.tar.gz", hash = "sha256:87fe358d789a6451d0101ad1b5644072e82cf3e70c1a441245111ae07f83d0ee"},
 ]
 
 [package.dependencies]
 bytecode = [
-    {version = ">=0.16.0", markers = "python_version >= \"3.13.0\" and python_version < \"3.14.0\""},
-    {version = ">=0.17.0", markers = "python_version >= \"3.14.0\""},
-    {version = ">=0.14.0", markers = "python_version ~= \"3.11.0\""},
-    {version = ">=0.15.1", markers = "python_version ~= \"3.12.0\""},
+    {version = ">=0.16.0,<1", markers = "python_version >= \"3.13.0\" and python_version < \"3.14.0\""},
+    {version = ">=0.17.0,<1", markers = "python_version >= \"3.14.0\""},
+    {version = ">=0.14.0,<1", markers = "python_version ~= \"3.11.0\""},
+    {version = ">=0.15.1,<1", markers = "python_version ~= \"3.12.0\""},
 ]
+ddtrace-internal = "0.2.0"
 envier = ">=0.6.1,<0.7.0"
-legacy-cgi = {version = ">=2.0.0", markers = "python_version >= \"3.13.0\""}
-opentelemetry-api = ">=1"
-protobuf = ">=3"
-wrapt = ">=1"
+opentelemetry-api = ">=1,<2"
+wrapt = ">=1,!=2.2.0,<3"
 
 [package.extras]
-openai = ["tiktoken"]
-opentelemetry = ["opentelemetry-exporter-otlp (>=1.0.0)"]
-opentracing = ["opentracing (>=2.0.0)"]
+openfeature = ["openfeature-sdk (>=0.8,<1)"]
+opentelemetry = ["opentelemetry-exporter-otlp (>=1,<2)"]
+opentracing = ["opentracing (>=2,<3)"]
+
+[[package]]
+name = "ddtrace-internal"
+version = "0.2.0"
+description = "Stub internal Datadog Python package (ddtrace-internal)."
+optional = true
+python-versions = ">=3.9"
+groups = ["main"]
+markers = "extra == \"manifest-server\""
+files = [
+    {file = "ddtrace_internal-0.2.0-py3-none-any.whl", hash = "sha256:bafbc6b32c9f274ead3b5b2bb1652b198b4e75fe10e7a3436e05f05711f5fbd8"},
+    {file = "ddtrace_internal-0.2.0.tar.gz", hash = "sha256:6127b62706e12282b66307484beb5c35a8375b6031d61ae7073d6604620e6bdf"},
+]
 
 [[package]]
 name = "defusedxml"
@@ -2612,7 +2608,7 @@ description = "Lightweight pipelining with Python functions"
 optional = true
 python-versions = ">=3.8"
 groups = ["main"]
-markers = "extra == \"vector-db-based\" or extra == \"file-based\""
+markers = "extra == \"file-based\" or extra == \"vector-db-based\""
 files = [
     {file = "joblib-1.4.2-py3-none-any.whl", hash = "sha256:06d478d5674cbc267e7496a410ee875abd68e4340feff4490bcb7afb88060ae6"},
     {file = "joblib-1.4.2.tar.gz", hash = "sha256:2382c5816b2636fbd20a09e0f4e9dad4736765fdfb7dca582943b9c1366b3f0e"},
@@ -2999,19 +2995,6 @@ openai-agents = ["openai-agents (>=0.0.3)"]
 otel = ["opentelemetry-api (>=1.30.0)", "opentelemetry-exporter-otlp-proto-http (>=1.30.0)", "opentelemetry-sdk (>=1.30.0)"]
 pytest = ["pytest (>=7.0.0)", "rich (>=13.9.4)", "vcrpy (>=7.0.0)"]
 vcr = ["vcrpy (>=7.0.0)"]
-
-[[package]]
-name = "legacy-cgi"
-version = "2.6.3"
-description = "Fork of the standard library cgi and cgitb modules removed in Python 3.13"
-optional = true
-python-versions = ">=3.8"
-groups = ["main"]
-markers = "extra == \"manifest-server\" and python_version >= \"3.13.0\""
-files = [
-    {file = "legacy_cgi-2.6.3-py3-none-any.whl", hash = "sha256:6df2ea5ae14c71ef6f097f8b6372b44f6685283dc018535a75c924564183cdab"},
-    {file = "legacy_cgi-2.6.3.tar.gz", hash = "sha256:4c119d6cb8e9d8b6ad7cc0ddad880552c62df4029622835d06dfd18f438a8154"},
-]
 
 [[package]]
 name = "linkify-it-py"
@@ -7938,4 +7921,4 @@ vector-db-based = ["cohere", "langchain_community", "langchain_core", "langchain
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "bdeb96115bb6dfe2c8846b72ace855623ddb8b20eeec9d16c87ac3cfb036dcbd"
+content-hash = "9d055010d60f31f48572ed66feee9c6ae88a14502818bd60147f74f467daef74"
