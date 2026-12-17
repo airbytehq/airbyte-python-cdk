@@ -41,7 +41,7 @@ jobs:
       # The QEMU and BuildKit images are pinned by digest. To update one, change its tag and its
       # digest together, in both jobs here and in `publish.yml`.
       - name: Set up QEMU for multi-platform builds
-        uses: docker/setup-qemu-action@v3.7.0
+        uses: docker/setup-qemu-action@v4.4.0
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
@@ -120,7 +120,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up QEMU for multi-platform builds
-        uses: docker/setup-qemu-action@v3.7.0
+        uses: docker/setup-qemu-action@v4.4.0
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
