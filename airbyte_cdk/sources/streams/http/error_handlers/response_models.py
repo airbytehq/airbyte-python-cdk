@@ -8,7 +8,11 @@ import requests
 from requests import HTTPError
 
 from airbyte_cdk.models import FailureType
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
+    HANDLER_MESSAGE_MAX_CHARS,
+    bounded_text,
+    message_detail,
+)
 
 
 class ResponseAction(Enum):
@@ -38,9 +42,18 @@ def _format_response_error_message(response: requests.Response) -> str:
     try:
         response.raise_for_status()
     except HTTPError as exception:
-        return filter_secrets(
-            f"Response was not ok: `{str(exception)}`. Response content is: {response.text}"
+        # Import here to avoid a circular import via the error_handlers package.
+        from airbyte_cdk.sources.streams.http.error_handlers.json_error_message_parser import (
+            JsonErrorMessageParser,
         )
+
+        error = bounded_text(str(exception), HANDLER_MESSAGE_MAX_CHARS)
+        message = f"Response was not ok: `{error}`"
+        if detail := message_detail(
+            JsonErrorMessageParser().parse_response_error_message, response
+        ):
+            return f"{message}: {detail}"
+        return f"{message}."
     # We purposefully do not add the response.content because the response is "ok" so there might be sensitive information in the payload.
     # Feel free the
     return f"Unexpected response with HTTP status {response.status_code}"

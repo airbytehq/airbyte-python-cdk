@@ -29,6 +29,7 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     ErrorHandler,
     HttpStatusErrorHandler,
 )
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import message_detail
 from airbyte_cdk.sources.streams.http.error_handlers.response_models import (
     ErrorResolution,
     ResponseAction,
@@ -366,14 +367,24 @@ class HttpStream(Stream, CheckpointMixin, ABC):
         Retrieves the user-friendly display message that corresponds to an exception.
         This will be called when encountering an exception while reading records from the stream, and used to build the AirbyteTraceMessage.
 
-        The default implementation of this method only handles HTTPErrors by passing the response to self.parse_response_error_message().
-        The method should be overriden as needed to handle any additional exception types.
+        The built-in parser returns a bounded detail only for JSON responses.
+        An overridden parser can return a bounded detail for other response formats.
+        Override this method to handle additional exception types.
 
         :param exception: The exception that was raised
         :return: A user-friendly message that indicates the cause of the error
         """
         if isinstance(exception, requests.HTTPError) and exception.response is not None:
-            return self.parse_response_error_message(exception.response)
+            default_parser = getattr(HttpStream.parse_response_error_message, "__func__", None)
+            return message_detail(
+                self.parse_response_error_message,
+                exception.response,
+                require_json=(
+                    default_parser is not None
+                    and getattr(type(self).parse_response_error_message, "__func__", None)
+                    is default_parser
+                ),
+            )
         return None
 
     def read_records(
