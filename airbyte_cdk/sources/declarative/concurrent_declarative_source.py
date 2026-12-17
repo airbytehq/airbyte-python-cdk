@@ -15,6 +15,7 @@ from typing import (
     Iterator,
     List,
     Mapping,
+    MutableMapping,
     Optional,
     Set,
 )
@@ -787,8 +788,10 @@ class ConcurrentDeclarativeSource(Source):
           - `config_validations` run against `self._config_for_validation`, not the overlay.
 
         The copy is shallow, so a component writing into a nested path writes through to the config the
-        source was constructed with and the restore does not undo it. Only top-level writes are
-        discarded.
+        source was constructed with and the restore does not undo it. A top-level write to a key the
+        check does not override, such as a token a `refresh_token_updater` stores at the top level, is
+        copied back when the check ends, so a later operation on the same source does not reuse a token
+        the provider has retired. Only writes into an overridden key are discarded.
 
         The overlay is a `ConfigWithCheckOverrides`, so a CONNECTOR_CONFIG control message emitted during
         the check (a `refresh_token_updater` rotating a token) carries the config without the overrides
@@ -813,11 +816,25 @@ class ConcurrentDeclarativeSource(Source):
         )
 
         unmodified_config = self._config
-        self._config = ConfigWithCheckOverrides(self._config, config_overrides)
+        overlay = ConfigWithCheckOverrides(self._config, config_overrides)
+        self._config = overlay
         try:
             yield
         finally:
             self._config = unmodified_config
+            self._keep_check_writes_outside_overrides(overlay, config_overrides)
+
+    def _keep_check_writes_outside_overrides(
+        self, overlay: Mapping[str, Any], config_overrides: Mapping[str, Any]
+    ) -> None:
+        """Copy top-level values written during the check back to `self._config`, except overridden keys."""
+        if not isinstance(self._config, MutableMapping):
+            return
+        for key, value in overlay.items():
+            if key in config_overrides:
+                continue
+            if key not in self._config or self._config[key] is not value:
+                self._config[key] = value
 
     @staticmethod
     def _raise_on_reserved_override_keys(config_overrides: Mapping[str, Any]) -> None:

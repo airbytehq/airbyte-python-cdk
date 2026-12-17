@@ -463,6 +463,60 @@ def test_given_refresh_token_updater_writing_top_level_keys_when_check_then_the_
     assert emitted_configs[0]["access_token"] == "new_access"
 
 
+def test_given_refresh_token_updater_writing_top_level_keys_when_check_runs_twice_then_the_rotated_token_is_reused():
+    """Tokens a check writes to a top-level key it does not override must reach the config the source keeps,
+    or a later operation on the same source would refresh again with the retired token."""
+    config = {**deepcopy(_CONFIG_WITH_SINGLE_USE_REFRESH_TOKEN), "refresh_token": "old_refresh"}
+    manifest = _manifest_with_refresh_token_updater(
+        {
+            "type": "CheckStream",
+            "stream_names": ["items"],
+            "config_overrides": {"resource": "check-only"},
+        },
+        refresh_token_updater={
+            "access_token_config_path": ["access_token"],
+            "refresh_token_config_path": ["refresh_token"],
+            "token_expiry_date_config_path": ["token_expiry_date"],
+        },
+    )
+    manifest["streams"][0]["retriever"]["requester"]["authenticator"]["refresh_token"] = (
+        "{{ config['refresh_token'] }}"
+    )
+    source = ConcurrentDeclarativeSource(
+        source_config=manifest, config=config, catalog=None, state=None
+    )
+
+    with HttpMocker() as http_mocker:
+        refresh_with_retired_token = HttpRequest(
+            "https://api.test.com/oauth/token",
+            body="grant_type=refresh_token&client_id=client_id&client_secret=client_secret&refresh_token=old_refresh",
+        )
+        http_mocker.post(
+            refresh_with_retired_token,
+            HttpResponse(
+                json.dumps(
+                    {
+                        "access_token": "new_access",
+                        "refresh_token": "new_refresh",
+                        "expires_in": 3600,
+                    }
+                )
+            ),
+        )
+        check_request = HttpRequest(url="https://api.test.com/check-only")
+        http_mocker.get(check_request, HttpResponse(body=json.dumps([{"id": 1}])))
+
+        assert source.check(logger, config).status == Status.SUCCEEDED
+        assert source.check(logger, config).status == Status.SUCCEEDED
+
+        http_mocker.assert_number_of_calls(refresh_with_retired_token, 1)
+        http_mocker.assert_number_of_calls(check_request, 2)
+
+    assert source._config["refresh_token"] == "new_refresh"
+    assert source._config["access_token"] == "new_access"
+    assert source._config["resource"] == "sync"
+
+
 @pytest.mark.parametrize(
     "refresh_token_updater, config_overrides, clashing_key",
     [
