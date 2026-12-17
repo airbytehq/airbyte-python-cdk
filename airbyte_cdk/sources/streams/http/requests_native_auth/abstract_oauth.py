@@ -474,15 +474,8 @@ class AbstractOauth2Authenticator(AuthBase):
 
             response_json = response.json()
 
-            if self._is_refresh_token_error_response(response, response_json):
-                # Some providers report a rejected refresh token in the body of a 2xx response.
-                # Raising here sends it down the same path as an error status.
-                self._log_response(response)
-                raise requests.exceptions.HTTPError(
-                    f"Token refresh response with HTTP {response.status_code} reports an error.",
-                    response=response,
-                )
-
+            # Registered before any logging, including the 2xx error branch below, so a token in
+            # the response is redacted from the logs and from the error's internal message.
             for extract_token in (self._extract_access_token, self._extract_refresh_token):
                 try:
                     token = extract_token(response_json)
@@ -490,6 +483,15 @@ class AbstractOauth2Authenticator(AuthBase):
                     continue
                 if token:
                     add_to_secrets(token)
+
+            if self._is_refresh_token_error_response(response, response_json):
+                # Some providers report a rejected refresh token in the body of a 2xx response.
+                # Raising here sends it down the same path as an error status.
+                self._log_response(response, response_data=response_json)
+                raise requests.exceptions.HTTPError(
+                    f"Token refresh response with HTTP {response.status_code} reports an error.",
+                    response=response,
+                )
 
             self._log_response(response, response_data=response_json)
 
