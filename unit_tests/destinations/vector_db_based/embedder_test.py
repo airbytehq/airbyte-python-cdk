@@ -155,7 +155,9 @@ def test_openai_chunking():
 @pytest.mark.parametrize(
     "env, base_url, expected_error",
     [
-        pytest.param({}, "http://my-service.com", None, id="oss_allows_http"),
+        pytest.param(
+            {"AIRBYTE_EDITION": "COMMUNITY"}, "http://my-service.com", None, id="oss_allows_http"
+        ),
         pytest.param(
             {"AIRBYTE_EDITION": "cloud"},
             "http://my-service.com",
@@ -163,10 +165,10 @@ def test_openai_chunking():
             id="cloud_edition_rejects_http",
         ),
         pytest.param(
-            {"DEPLOYMENT_MODE": "CLOUD"},
+            {"AIRBYTE_EDITION": " CLOUD "},
             "http://my-service.com",
             "Base URL must start with https://",
-            id="cloud_deployment_mode_rejects_http",
+            id="normalized_cloud_edition_rejects_http",
         ),
     ],
 )

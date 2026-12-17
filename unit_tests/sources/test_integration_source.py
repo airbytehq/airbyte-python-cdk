@@ -53,10 +53,14 @@ from unit_tests.sources.fixtures.source_test_fixture import (
             id="test_cloud_read_with_localhost",
         ),
         pytest.param(
-            "OSS", "https://airbyte.com/api/v1/", [], None, id="test_oss_read_with_public_endpoint"
+            "COMMUNITY",
+            "https://airbyte.com/api/v1/",
+            [],
+            None,
+            id="test_oss_read_with_public_endpoint",
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "https://172.20.105.99/api/v1/",
             [],
             None,
@@ -71,7 +75,7 @@ def test_external_request_source(
     source = SourceTestFixture()
 
     with mock.patch.dict(
-        os.environ, {"DEPLOYMENT_MODE": deployment_mode}, clear=False
+        os.environ, {"AIRBYTE_EDITION": deployment_mode}, clear=False
     ):  # clear=True clears the existing os.environ dict
         with mock.patch.object(HttpTestStream, "url_base", url_base):
             args = ["read", "--config", "config.json", "--catalog", "configured_catalog.json"]
@@ -109,10 +113,14 @@ def test_external_request_source(
             id="test_cloud_read_with_private_endpoint",
         ),
         pytest.param(
-            "OSS", "https://airbyte.com/api/v1/", [], None, id="test_oss_read_with_public_endpoint"
+            "COMMUNITY",
+            "https://airbyte.com/api/v1/",
+            [],
+            None,
+            id="test_oss_read_with_public_endpoint",
         ),
         pytest.param(
-            "OSS",
+            "COMMUNITY",
             "https://172.20.105.99/api/v1/",
             [],
             None,
@@ -133,7 +141,7 @@ def test_external_oauth_request_source(
     source = SourceTestFixture(authenticator=oauth_authenticator)
 
     with mock.patch.dict(
-        os.environ, {"DEPLOYMENT_MODE": deployment_mode}, clear=False
+        os.environ, {"AIRBYTE_EDITION": deployment_mode}, clear=False
     ):  # clear=True clears the existing os.environ dict
         args = ["read", "--config", "config.json", "--catalog", "configured_catalog.json"]
         if expected_error:
