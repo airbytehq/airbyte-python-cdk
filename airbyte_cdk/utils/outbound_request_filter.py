@@ -44,9 +44,7 @@ _CNAME_RESOLVER: dns.resolver.Resolver | None = None
 
 _MANIFEST_SERVER_BLOCKED_HOSTS = frozenset(
     {
-        "api.airbyte.com",
         "cloud.airbyte.com",
-        "cloud.airbyte.io",
         "connectors.airbyte.com",
         "mcp.airbyte.com",
     }

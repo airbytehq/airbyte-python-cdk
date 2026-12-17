@@ -7,8 +7,8 @@ from typing import Any, Callable, List, Mapping, MutableMapping, Optional, Union
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, unquote, urlparse
 
+import meteorjson as orjson
 import pytest
-from orjson import orjson
 
 from airbyte_cdk.models import (
     AirbyteStateBlob,
@@ -328,7 +328,7 @@ SUBSTREAM_MANIFEST_WITH_GLOBAL_CURSOR_AND_NO_DEPENDENCY["definitions"]["cursor_i
 ] = True
 
 
-import orjson
+import meteorjson as orjson
 import requests_mock
 
 

@@ -3,7 +3,7 @@
 #
 
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from airbyte_cdk.models import (

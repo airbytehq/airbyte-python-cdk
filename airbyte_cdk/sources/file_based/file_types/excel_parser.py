@@ -8,7 +8,7 @@ from io import IOBase
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple, Union
 
-import orjson
+import meteorjson as orjson
 import pandas as pd
 from pydantic.v1 import BaseModel
 

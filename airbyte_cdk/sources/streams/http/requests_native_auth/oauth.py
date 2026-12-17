@@ -400,6 +400,17 @@ class SingleUseRefreshTokenOauth2Authenticator(Oauth2Authenticator):
             is `None` when the OAuth provider omits it from the response.
         """
         response_json = self._make_handled_request()
+        if not self._extract_access_token(response_json):
+            # The provider may already have invalidated the old single-use refresh token, so a new
+            # one in the response is persisted before failing: otherwise the connection would be
+            # left with a dead refresh token and need re-authentication.
+            new_refresh_token = self._extract_refresh_token(response_json)
+            if new_refresh_token:
+                self.set_refresh_token(new_refresh_token)
+                self._emit_control_message()
+        # Without this a response that carries no access token would be written to the config as a
+        # null access token and saved by the platform.
+        self._ensure_access_token_in_response(response_json)
         return (
             self._extract_access_token(response_json),
             self._extract_token_expiry_date(response_json),
