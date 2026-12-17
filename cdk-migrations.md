@@ -1,29 +1,5 @@
 # CDK Migration Guide
 
-## Upgrading to the next release (unreleased)
-
-### HTTP error messages no longer include full response bodies or headers
-
-User-facing HTTP failures use the handler's message when present. Handler messages are masked for secrets, folded into one line, and capped at 1,000 characters. Without a handler message, failures report the request and its status or exception. The built-in parsers add a short detail only for JSON responses; custom parsers can supply a bounded detail for other formats.
-
-HTTP failure logs and `internal_message` may include a secret-masked response excerpt, including after retries are exhausted. Only valid JSON or `text/plain` bodies up to 64 KiB are quoted, and excerpts are capped at 500 characters. Larger bodies and other formats are reported by size and media type instead. These diagnostics do not include request bodies or response headers.
-
-`AbstractSource.check` and `check_section` show only the public message of an `AirbyteTracedException`, or a generic fallback if the public message is missing. This check change does not apply to declarative sources. End-of-sync failure summaries use the same public-message rule for every source, including SDM and Connector Builder. Vector destination `format_exception` returns one secret-masked line of at most 500 characters, including the exception type, without a traceback.
-
-In connector tests, assert on internal details in the stream trace's `internal_message`, not in the public message or end-of-sync summary. Affected suites include `source-amazon-seller-partner`, `source-gitlab`, `source-stripe`, and `source-uptick`.
-
-## Upgrading to the next minor release (unreleased)
-
-### Destinations apply the outbound request policy on Cloud
-
-When `is_cloud_environment()` is true (`DEPLOYMENT_MODE` or `AIRBYTE_EDITION` is `cloud`), `Destination.run_cmd` installs the process-wide `requests` outbound request filter before `spec`, `check`, and `write`, as `AirbyteEntrypoint` does for sources:
-
-- `requests` calls to plain `http://` URLs (`InvalidSchema`), through a proxy (`OutboundProxyNotAllowedError`, a `ProxyError` subclass), or to addresses that are not globally routable (`AirbyteTracedException` with `config_error`) are refused before a connection is opened. Each refused address or hostname is logged as one `WARNING`.
-- A hostname that does not resolve raises `requests.exceptions.InvalidURL`, which is not a `ConnectionError`, and the lookup runs on every request. Retry on `RequestException` rather than `ConnectionError`.
-- HTTP clients other than `requests` are not covered.
-
-On every deployment, `check` reports failures the way sources do: a `config_error` traced exception, an `InvalidSchema`, or an `OutboundProxyNotAllowedError` that escapes `check` yields a `TRACE` and a `FAILED` `CONNECTION_STATUS` and exits 0, and other traced errors yield a `TRACE` before failing. A `check` that catches `Exception` itself keeps its own `FAILED` message. During `write`, an escaping `InvalidSchema` or `OutboundProxyNotAllowedError` is raised as an `AirbyteTracedException` with `FailureType.config_error`. `Destination._run_check` now yields its messages, so an override must return an iterable.
-
 ### The in-process Standard Tests build sources whose constructor requires `catalog`, `config` and `state`
 
 Previously the in-process Standard Tests (`SourceTestSuiteBase`, which `airbyte-cdk connector test` and the suite from `create_connector_test_suite()` use) called the connector class with no arguments. Python sources built on `YamlDeclarativeSource`, `FileBasedSource` or `ConcurrentSourceAdapter` require `catalog`, `config` and `state`, so every test failed with a `TypeError` before reaching the connector. `create_connector()` now passes the arguments the class or factory requires: `config` receives the scenario's config (an empty dict when the scenario has none, for example for `spec`), and `catalog` and `state` receive `None`, as the connector's `run.py` passes them when it launches without a catalog or state. A class or factory with an optional `config` also receives the scenario's config, when the scenario has one, since `run.py` passes `--config`. When the class or factory accepts `catalog`, `config` or `state`, required or optional, its `read` is done by a source built with the catalog, state and config file of the `read` command, as `run.py` builds it: a file-based source takes its stream schemas from the catalog it is built with, and a declarative Python source whose constructor takes an optional `config` evaluates that config in its components when it is built. A class that requires any other argument (a `FileBasedSource` used directly also needs `stream_reader` and `spec_class`) fails with a `TypeError` that names the argument.
