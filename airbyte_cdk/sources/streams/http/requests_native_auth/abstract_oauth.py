@@ -538,13 +538,16 @@ class AbstractOauth2Authenticator(AuthBase):
         Whether a successful (2xx) token response is the provider rejecting the refresh token.
 
         Uses the same `refresh_token_error_*` configuration as an error status does, so nothing
-        changes unless a 2xx status is listed in `refresh_token_error_status_codes`.
+        changes unless a 2xx status is listed in `refresh_token_error_status_codes`. The configured
+        status codes are checked first, so neither the status nor the body is read unless the
+        connector opted in.
         """
         return (
-            isinstance(response_content, Mapping)
+            bool(self._refresh_token_error_status_codes)
+            and response.status_code in self._refresh_token_error_status_codes
+            and isinstance(response_content, Mapping)
             and response_content.get(self._refresh_token_error_key)
             in self._refresh_token_error_values
-            and response.status_code in self._refresh_token_error_status_codes
         )
 
     def _ensure_access_token_in_response(self, response_data: Mapping[str, Any]) -> None:

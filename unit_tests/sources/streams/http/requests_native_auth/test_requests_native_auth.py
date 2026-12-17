@@ -1541,6 +1541,83 @@ class TestSingleUseRefreshTokenOauth2Authenticator:
         assert connector_config["credentials"]["access_token"] == "new_access_token"
         assert connector_config["credentials"]["refresh_token"] == "new_refresh_token"
 
+    def test_given_list_response_and_a_listed_ok_status_then_token_is_refreshed(
+        self, connector_config, requests_mock
+    ):
+        """A JSON array token response must not be read as an error body."""
+        authenticator = SingleUseRefreshTokenOauth2Authenticator(
+            connector_config,
+            token_refresh_endpoint="https://refresh_endpoint.com",
+            client_id=connector_config["credentials"]["client_id"],
+            client_secret=connector_config["credentials"]["client_secret"],
+            refresh_token_error_status_codes=(200, 400),
+            refresh_token_error_key="error",
+            refresh_token_error_values=("bad_refresh_token",),
+        )
+        requests_mock.post(
+            "https://refresh_endpoint.com",
+            status_code=200,
+            json=[
+                {
+                    "access_token": "new_access_token",
+                    "refresh_token": "new_refresh_token",
+                    "expires_in": 28800,
+                }
+            ],
+        )
+
+        authenticator.refresh_and_set_access_token()
+
+        assert connector_config["credentials"]["access_token"] == "new_access_token"
+        assert connector_config["credentials"]["refresh_token"] == "new_refresh_token"
+
+    def test_given_ok_response_with_a_custom_error_key_then_config_error(
+        self, connector_config, requests_mock
+    ):
+        authenticator = SingleUseRefreshTokenOauth2Authenticator(
+            connector_config,
+            token_refresh_endpoint="https://refresh_endpoint.com",
+            client_id=connector_config["credentials"]["client_id"],
+            client_secret=connector_config["credentials"]["client_secret"],
+            refresh_token_error_status_codes=(200,),
+            refresh_token_error_key="status",
+            refresh_token_error_values=("revoked",),
+        )
+        requests_mock.post(
+            "https://refresh_endpoint.com",
+            status_code=200,
+            json={"status": "revoked", "error": "not_the_configured_key"},
+        )
+
+        with pytest.raises(AirbyteTracedException) as exc_info:
+            authenticator.refresh_and_set_access_token()
+
+        assert exc_info.value.failure_type == FailureType.config_error
+
+    def test_given_ok_response_with_a_new_refresh_token_and_no_access_token_then_refresh_token_is_kept(
+        self, connector_config, requests_mock, capsys
+    ):
+        """The old single-use refresh token may already be invalidated, so the new one is saved."""
+        authenticator = SingleUseRefreshTokenOauth2Authenticator(
+            connector_config,
+            token_refresh_endpoint="https://refresh_endpoint.com",
+            client_id=connector_config["credentials"]["client_id"],
+            client_secret=connector_config["credentials"]["client_secret"],
+        )
+        requests_mock.post(
+            "https://refresh_endpoint.com",
+            status_code=200,
+            json={"refresh_token": "new_refresh_token", "expires_in": 28800},
+        )
+
+        with pytest.raises(Exception, match="Token refresh API response was missing access token"):
+            authenticator.refresh_and_set_access_token()
+
+        assert connector_config["credentials"]["refresh_token"] == "new_refresh_token"
+        assert connector_config["credentials"]["access_token"] == "my_access_token"
+        assert connector_config["credentials"]["token_expiry_date"] == "2022-12-31T00:00:00+00:00"
+        assert "CONNECTOR_CONFIG" in capsys.readouterr().out
+
     @pytest.mark.parametrize(
         "test_name, expires_in_value, expiry_date_format, expected_expiry_date",
         [
