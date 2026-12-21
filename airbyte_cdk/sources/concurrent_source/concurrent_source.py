@@ -5,6 +5,7 @@
 import concurrent
 import logging
 from queue import Queue
+from threading import Event
 from typing import Iterable, Iterator, List, Optional
 
 from airbyte_cdk.models import AirbyteMessage
@@ -109,9 +110,10 @@ class ConcurrentSource:
         streams: List[AbstractStream],
     ) -> Iterator[AirbyteMessage]:
         self._logger.info("Starting syncing")
+        stop_event = Event()
         concurrent_stream_processor = ConcurrentReadProcessor(
             streams,
-            PartitionEnqueuer(self._queue, self._threadpool),
+            PartitionEnqueuer(self._queue, self._threadpool, stop_event=stop_event),
             self._threadpool,
             self._logger,
             self._slice_logger,
@@ -119,19 +121,23 @@ class ConcurrentSource:
             PartitionReader(
                 self._queue,
                 PartitionLogger(self._slice_logger, self._logger, self._message_repository),
+                stop_event=stop_event,
             ),
             max_concurrent_partition_generators=self._initial_number_partitions_to_generate,
         )
 
-        # Enqueue initial partition generation tasks
-        yield from self._submit_initial_partition_generators(concurrent_stream_processor)
-
-        # Read from the queue until all partitions were generated and read
-        yield from self._consume_from_queue(
-            self._queue,
-            concurrent_stream_processor,
-        )
-        self._threadpool.check_for_errors_and_shutdown()
+        finished = False
+        try:
+            yield from self._submit_initial_partition_generators(concurrent_stream_processor)
+            yield from self._consume_from_queue(self._queue, concurrent_stream_processor)
+            self._threadpool.check_for_errors_and_shutdown()
+            finished = True
+        finally:
+            if not finished:
+                try:
+                    self._threadpool.shutdown()
+                finally:
+                    stop_event.set()
         self._logger.info("Finished syncing")
 
     def _submit_initial_partition_generators(
