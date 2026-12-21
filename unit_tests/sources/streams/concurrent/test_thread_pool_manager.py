@@ -53,6 +53,15 @@ class ThreadPoolManagerTest(TestCase):
 
         assert self._thread_pool_manager.is_done()
 
+    def test_pruning_ignores_cancelled_future(self) -> None:
+        future: Future[None] = Future()
+        assert future.cancel()
+        self._thread_pool_manager._futures = [future]
+
+        assert not self._thread_pool_manager.prune_to_validate_has_reached_futures_limit()
+
+        self._thread_pool_manager.check_for_errors_and_shutdown()
+
     def test_threadpool_shutdown_if_errors(self):
         future = Mock(spec=Future)
         future.exception.return_value = RuntimeError

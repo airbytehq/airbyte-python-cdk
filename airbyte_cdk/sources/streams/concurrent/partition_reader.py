@@ -2,12 +2,14 @@
 
 import logging
 from queue import Queue
+from threading import Event
 from typing import Optional
 
 from airbyte_cdk.sources.concurrent_source.stream_thread_exception import StreamThreadException
 from airbyte_cdk.sources.message.repository import MessageRepository
 from airbyte_cdk.sources.streams.concurrent.cursor import Cursor
 from airbyte_cdk.sources.streams.concurrent.partitions.partition import Partition
+from airbyte_cdk.sources.streams.concurrent.partitions.queue_writer import put_until_stopped
 from airbyte_cdk.sources.streams.concurrent.partitions.types import (
     PartitionCompleteSentinel,
     QueueItem,
@@ -53,12 +55,18 @@ class PartitionReader:
         self,
         queue: Queue[QueueItem],
         partition_logger: Optional[PartitionLogger] = None,
+        *,
+        stop_event: Optional[Event] = None,
     ) -> None:
         """
         :param queue: The queue to put the records in.
         """
         self._queue = queue
         self._partition_logger = partition_logger
+        self._stop_event = stop_event if stop_event is not None else Event()
+
+    def _put(self, item: QueueItem) -> bool:
+        return put_until_stopped(self._queue, item, self._stop_event)
 
     def process_partition(self, partition: Partition, cursor: Cursor) -> None:
         """
@@ -72,15 +80,24 @@ class PartitionReader:
         :param partition: The partition to read data from
         :return: None
         """
+        if self._stop_event.is_set():
+            return
         try:
             if self._partition_logger:
                 self._partition_logger.log(partition)
 
+            if self._stop_event.is_set():
+                return
             for record in partition.read():
-                self._queue.put(record)
+                if not self._put(record):
+                    return
                 cursor.observe(record)
+                if self._stop_event.is_set():
+                    return
+            if self._stop_event.is_set():
+                return
             cursor.close_partition(partition)
-            self._queue.put(PartitionCompleteSentinel(partition, self._IS_SUCCESSFUL))
+            self._put(PartitionCompleteSentinel(partition, self._IS_SUCCESSFUL))
         except Exception as e:
-            self._queue.put(StreamThreadException(e, partition.stream_name()))
-            self._queue.put(PartitionCompleteSentinel(partition, not self._IS_SUCCESSFUL))
+            if self._put(StreamThreadException(e, partition.stream_name())):
+                self._put(PartitionCompleteSentinel(partition, not self._IS_SUCCESSFUL))

@@ -3,6 +3,7 @@
 #
 import unittest
 from queue import Queue
+from threading import Event
 from typing import Callable, Iterable, List
 from unittest.mock import Mock, patch
 
@@ -27,7 +28,7 @@ class PartitionEnqueuerTest(unittest.TestCase):
         self._thread_pool_manager.prune_to_validate_has_reached_futures_limit.return_value = False
         self._partition_generator = PartitionEnqueuer(self._queue, self._thread_pool_manager)
 
-    @patch("airbyte_cdk.sources.streams.concurrent.partition_enqueuer.time.sleep")
+    @patch.object(Event, "wait", return_value=False)
     def test_given_no_partitions_when_generate_partitions_then_do_not_wait(self, mocked_sleep):
         self._thread_pool_manager.prune_to_validate_has_reached_futures_limit.return_value = (
             True  # shouldn't be called but just in case
@@ -56,7 +57,7 @@ class PartitionEnqueuerTest(unittest.TestCase):
             PartitionGenerationCompletedSentinel(stream)
         ]
 
-    @patch("airbyte_cdk.sources.streams.concurrent.partition_enqueuer.time.sleep")
+    @patch.object(Event, "wait", return_value=False)
     def test_given_partition_but_limit_reached_when_generate_partitions_then_wait_until_not_hitting_limit(
         self, mocked_sleep
     ):
@@ -70,6 +71,25 @@ class PartitionEnqueuerTest(unittest.TestCase):
         self._partition_generator.generate_partitions(stream)
 
         assert mocked_sleep.call_count == 2
+
+    def test_stops_when_cancelled_while_throttled(self) -> None:
+        stop_event = Event()
+
+        def hit_limit_and_stop() -> bool:
+            if stop_event.is_set():
+                return False
+            stop_event.set()
+            return True
+
+        self._thread_pool_manager.prune_to_validate_has_reached_futures_limit.side_effect = (
+            hit_limit_and_stop
+        )
+        enqueuer = PartitionEnqueuer(self._queue, self._thread_pool_manager, stop_event=stop_event)
+
+        enqueuer.generate_partitions(self._a_stream(_SOME_PARTITIONS))
+
+        assert self._queue.empty()
+        self._thread_pool_manager.prune_to_validate_has_reached_futures_limit.assert_called_once()
 
     def test_given_exception_when_generate_partitions_then_return_exception_and_sentinel(self):
         stream = Mock(spec=AbstractStream)

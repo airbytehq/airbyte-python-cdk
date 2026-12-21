@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from queue import Queue
+from threading import Event
 from types import ModuleType
 from typing import (
     Any,
@@ -225,6 +226,7 @@ class ConcurrentDeclarativeSource(Source):
         # partitions which would fill the queue. This number is arbitrarily set to 10_000 but will probably need to be changed given more
         # information and might even need to be configurable depending on the source
         queue: Queue[QueueItem] = Queue(maxsize=10_000)
+        stop_event = Event()
         message_repository = InMemoryMessageRepository(
             Level.DEBUG if emit_connector_builder_messages else Level.INFO
         )
@@ -237,7 +239,9 @@ class ConcurrentDeclarativeSource(Source):
             custom_components_trusted=custom_components_trusted,
             builder_request_deadline=builder_request_deadline,
             emit_connector_builder_messages=emit_connector_builder_messages,
-            message_repository=ConcurrentMessageRepository(queue, message_repository),
+            message_repository=ConcurrentMessageRepository(
+                queue, message_repository, stop_event=stop_event
+            ),
             configured_catalog=catalog,
             connector_state_manager=self._connector_state_manager,
             max_concurrent_async_job_count=source_config.get("max_concurrent_async_job_count"),
@@ -314,6 +318,7 @@ class ConcurrentDeclarativeSource(Source):
             slice_logger=self._slice_logger,
             queue=queue,
             message_repository=self._message_repository,
+            stop_event=stop_event,
         )
 
     def _pre_process_manifest(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
