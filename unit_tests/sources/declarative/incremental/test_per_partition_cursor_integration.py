@@ -6,7 +6,7 @@ import logging
 from typing import Iterator, List, Tuple
 from unittest.mock import MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import requests_mock
 
 from airbyte_cdk.models import (

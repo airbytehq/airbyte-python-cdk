@@ -12,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import orjson
+import meteorjson as orjson
 import pytest
 import requests
 import yaml

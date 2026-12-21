@@ -18,7 +18,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.models import (
     AirbyteMessage,

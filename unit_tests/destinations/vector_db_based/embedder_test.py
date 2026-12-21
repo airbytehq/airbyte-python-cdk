@@ -25,8 +25,36 @@ from airbyte_cdk.destinations.vector_db_based.embedder import (
     OpenAICompatibleEmbedder,
     OpenAIEmbedder,
 )
+from airbyte_cdk.destinations.vector_db_based.utils import format_exception
 from airbyte_cdk.models import AirbyteRecordMessage
 from airbyte_cdk.utils.traced_exception import AirbyteTracedException
+
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("", "(ValueError)"),
+        ("Embedding failed", "Embedding failed (ValueError)"),
+        (
+            "Embedding failed\n\tsynthetic-secret " + "x" * 10_000 + " body: key rejected",
+            "Embedding failed **** "
+            + "x" * 225
+            + " ... "
+            + "x" * 215
+            + " body: key rejected (ValueError)",
+        ),
+    ],
+)
+def test_format_exception_returns_only_a_bounded_message(
+    mocker, message: str, expected: str
+) -> None:
+    mocker.patch(
+        "airbyte_cdk.utils.airbyte_secrets_utils.__SECRETS_FROM_CONFIG", ["synthetic-secret"]
+    )
+    try:
+        raise ValueError(message)
+    except ValueError as error:
+        assert format_exception(error) == expected
 
 
 @pytest.mark.parametrize(

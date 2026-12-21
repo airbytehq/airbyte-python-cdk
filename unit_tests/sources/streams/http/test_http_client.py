@@ -9,6 +9,7 @@ import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
+from xml.etree import ElementTree
 
 import pytest
 import requests
@@ -28,6 +29,7 @@ from airbyte_cdk.sources.streams.call_rate import (
 from airbyte_cdk.sources.streams.http import HttpClient
 from airbyte_cdk.sources.streams.http.error_handlers import (
     BackoffStrategy,
+    ErrorMessageParser,
     ErrorResolution,
     HttpStatusErrorHandler,
     ResponseAction,
@@ -509,18 +511,63 @@ def test_send_handles_response_action_given_session_send_raises_request_exceptio
     )
 
     mocked_session = MagicMock(spec=requests.Session)
-    mocked_session.send.side_effect = requests.RequestException
+    mocked_session.send.side_effect = requests.RequestException("network error")
 
     http_client = HttpClient(
         name="test", logger=MagicMock(), error_handler=custom_error_handler, session=mocked_session
     )
-    prepared_request = requests.PreparedRequest()
+    prepared_request = requests.Request("GET", "https://example.com/records").prepare()
 
-    with pytest.raises(AirbyteTracedException) as e:
+    with pytest.raises(AirbyteTracedException) as exc:
         http_client._send(prepared_request, {})
-        assert e.internal_message == error_resolution.error_message
-        assert e.message == error_resolution.error_message
-        assert e.failure_type == error_resolution.failure_type
+    assert (
+        exc.value.internal_message
+        == "'GET' request to 'https://example.com/records' failed with exception: 'network error'"
+    )
+    assert exc.value.message == error_resolution.error_message
+    assert exc.value.failure_type == error_resolution.failure_type
+
+
+@pytest.mark.parametrize(
+    "body, suffix",
+    [
+        ("private raw error", ""),
+        ('{"message":"quota exceeded","private":"private raw error"}', ", Error: quota exceeded"),
+    ],
+)
+def test_backoff_default_message_only_quotes_parsed_json_detail(
+    requests_mock, body: str, suffix: str
+):
+    url = "https://example.com/records"
+    requests_mock.get(url, status_code=429, text=body)
+    response = requests.get(url)
+    error = DefaultBackoffException(request=response.request, response=response)
+    assert str(error) == f"Request URL: {url}, Response Code: 429{suffix}"
+
+
+def test_fail_uses_custom_xml_error_parser(requests_mock):
+    class XmlErrorParser(ErrorMessageParser):
+        def parse_response_error_message(self, response: requests.Response) -> str | None:
+            return ElementTree.fromstring(response.content).findtext("Message")
+
+    url = "https://example.com/records"
+    body = "<Error><Message>Marketplace not authorised</Message></Error>"
+    requests_mock.get(url, status_code=403, text=body, headers={"Content-Type": "application/xml"})
+    handler = HttpStatusErrorHandler(
+        logger=MagicMock(),
+        error_mapping={403: ErrorResolution(ResponseAction.FAIL, FailureType.config_error, None)},
+    )
+    client = HttpClient(
+        name="test",
+        logger=MagicMock(),
+        error_handler=handler,
+        error_message_parser=XmlErrorParser(),
+    )
+    with pytest.raises(AirbyteTracedException, match="Marketplace not authorised") as exc:
+        client.send_request("GET", url, {})
+    assert exc.value.internal_message.endswith(
+        f"Response body: <{len(body)} bytes of application/xml not shown>"
+    )
 
 
 @pytest.mark.usefixtures("mock_sleep")

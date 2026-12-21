@@ -387,10 +387,21 @@ class AbstractOauth2Authenticator(AuthBase):
         """
         if exception.response is None:
             return self._redact_credentials(str(exception))
-        body = self._truncate(
-            self._redact_credentials(exception.response.text),
-            _PROVIDER_ERROR_RESPONSE_MAX_LENGTH,
-        )
+        text = exception.response.text
+        try:
+            content = exception.response.json()
+            if isinstance(content, (dict, list)):
+                # Re-serialized from the parsed body: token fields are masked by name, and a JSON
+                # escape in the raw text (e.g. `\/` for `/`) cannot hide a registered secret.
+                text = dumps(
+                    self._redact_token_fields(
+                        content, {self.get_access_token_name(), self.get_refresh_token_name()}
+                    )
+                )
+        except Exception:
+            # Never let redaction itself fail the error path we are already in.
+            pass
+        body = self._truncate(self._redact_credentials(text), _PROVIDER_ERROR_RESPONSE_MAX_LENGTH)
         return f"HTTP {exception.response.status_code}: {body}"
 
     def _wrap_refresh_token_exception(
@@ -474,6 +485,8 @@ class AbstractOauth2Authenticator(AuthBase):
 
             response_json = response.json()
 
+            # Registered before any logging, including the 2xx error branch below, so a token in
+            # the response is redacted from the logs and from the error's internal message.
             for extract_token in (self._extract_access_token, self._extract_refresh_token):
                 try:
                     token = extract_token(response_json)
@@ -481,6 +494,15 @@ class AbstractOauth2Authenticator(AuthBase):
                     continue
                 if token:
                     add_to_secrets(token)
+
+            if self._is_refresh_token_error_response(response, response_json):
+                # Some providers report a rejected refresh token in the body of a 2xx response.
+                # Raising here sends it down the same path as an error status.
+                self._log_response(response, response_data=response_json)
+                raise requests.exceptions.HTTPError(
+                    f"Token refresh response with HTTP {response.status_code} reports an error.",
+                    response=response,
+                )
 
             self._log_response(response, response_data=response_json)
 
@@ -521,6 +543,25 @@ class AbstractOauth2Authenticator(AuthBase):
                 internal_message=f"Unexpected error during OAuth token refresh: {e}",
                 failure_type=FailureType.system_error,
             ) from e
+
+    def _is_refresh_token_error_response(
+        self, response: requests.Response, response_content: Any
+    ) -> bool:
+        """
+        Whether a successful (2xx) token response is the provider rejecting the refresh token.
+
+        Uses the same `refresh_token_error_*` configuration as an error status does, so nothing
+        changes unless a 2xx status is listed in `refresh_token_error_status_codes`. The configured
+        status codes are checked first, so neither the status nor the body is read unless the
+        connector opted in.
+        """
+        return (
+            bool(self._refresh_token_error_status_codes)
+            and response.status_code in self._refresh_token_error_status_codes
+            and isinstance(response_content, Mapping)
+            and response_content.get(self._refresh_token_error_key)
+            in self._refresh_token_error_values
+        )
 
     def _ensure_access_token_in_response(self, response_data: Mapping[str, Any]) -> None:
         """

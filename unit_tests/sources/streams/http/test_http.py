@@ -7,6 +7,7 @@ import logging
 from http import HTTPStatus
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional, Tuple, Union
 from unittest.mock import ANY, MagicMock, Mock, patch
+from xml.etree import ElementTree
 
 import pytest
 import requests
@@ -269,7 +270,6 @@ def test_error_codes_http_stream_error_resolution_with_response_secrets_filtered
     stream = StubCustomBackoffHttpStream()
 
     # expected assertion values
-    expected_header_secret_replaced = "'authorisation_header': '__****__'"
     expected_content_str_secret_replaced = "this str contains **** secret"
 
     # mocking the response
@@ -295,10 +295,12 @@ def test_error_codes_http_stream_error_resolution_with_response_secrets_filtered
     with pytest.raises(AirbyteTracedException) as err:
         list(stream.read_records(SyncMode.full_refresh))
 
-    # we expect the header secrets are obscured
-    assert expected_header_secret_replaced in str(err._excinfo)
+    internal_message = err.value.internal_message
+    assert "authorisation_header" not in internal_message
+    assert "SECRET_X_VALUE" not in internal_message
+    assert "SECRET_VALUE" not in internal_message
     # we expect the response body values (any of them) are obscured
-    assert expected_content_str_secret_replaced in str(err._excinfo)
+    assert expected_content_str_secret_replaced in internal_message
 
 
 class AutoFailFalseHttpStream(StubBasicReadHttpStream):
@@ -689,9 +691,45 @@ def test_default_get_error_display_message_handles_http_error(mocker):
     assert non_http_err_msg is None
 
     response = requests.Response()
+    response._content = b'{"message": "valid JSON"}'
     http_exception = requests.HTTPError(response=response)
     http_err_msg = stream.get_error_display_message(http_exception)
     assert http_err_msg == "my custom message"
+
+
+def test_get_error_display_message_bounds_json_detail():
+    response = requests.Response()
+    response._content = json.dumps({"message": "x" * 500}).encode()
+    assert (
+        StubBasicReadHttpStream().get_error_display_message(requests.HTTPError(response=response))
+        == "x" * 197 + "..."
+    )
+
+
+def test_get_error_display_message_handles_patched_class_parser(mocker):
+    mocker.patch.object(HttpStream, "parse_response_error_message", return_value="custom detail")
+    response = requests.Response()
+    response._content = b"not JSON"
+
+    assert (
+        StubBasicReadHttpStream().get_error_display_message(requests.HTTPError(response=response))
+        == "custom detail"
+    )
+
+
+def test_get_error_display_message_uses_overridden_xml_parser():
+    class XmlStream(StubBasicReadHttpStream):
+        @classmethod
+        def parse_response_error_message(cls, response: requests.Response) -> str | None:
+            return ElementTree.fromstring(response.content).findtext("Message")
+
+    response = requests.Response()
+    response.headers["Content-Type"] = "application/xml"
+    response._content = b"<Error><Message>Marketplace not authorised</Message></Error>"
+    assert (
+        XmlStream().get_error_display_message(requests.HTTPError(response=response))
+        == "Marketplace not authorised"
+    )
 
 
 @pytest.mark.parametrize(

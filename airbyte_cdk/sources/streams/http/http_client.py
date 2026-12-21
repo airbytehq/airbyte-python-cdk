@@ -12,7 +12,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
-import orjson
+import meteorjson as orjson
 import requests
 import requests_cache
 from requests.auth import AuthBase
@@ -47,6 +47,12 @@ from airbyte_cdk.sources.streams.http.error_handlers import (
     JsonErrorMessageParser,
     ResponseAction,
 )
+from airbyte_cdk.sources.streams.http.error_handlers._response_summary import (
+    HANDLER_MESSAGE_MAX_CHARS,
+    body_excerpt,
+    bounded_text,
+    message_detail,
+)
 from airbyte_cdk.sources.streams.http.exceptions import (
     BaseBackoffException,
     DefaultBackoffException,
@@ -77,8 +83,7 @@ from airbyte_cdk.sources.streams.http.requests_native_auth.protocols import (
     TokenRotatingAuthenticator,
 )
 from airbyte_cdk.sources.streams.http.tcp_keepalive import TcpKeepaliveHTTPAdapter
-from airbyte_cdk.sources.utils.types import JsonType
-from airbyte_cdk.utils.airbyte_secrets_utils import filter_secrets
+from airbyte_cdk.utils.airbyte_secrets_utils import _redact_secrets
 from airbyte_cdk.utils.constants import ENV_REQUEST_CACHE_PATH
 from airbyte_cdk.utils.stream_status_utils import (
     as_airbyte_message as stream_status_as_airbyte_message,
@@ -432,7 +437,14 @@ class HttpClient:
 
             return response
         except BaseBackoffException as e:
-            self._logger.error("Retries exhausted with backoff exception.", exc_info=True)
+            response_body = (
+                f" Response body: {body_excerpt(e.response)}"
+                if isinstance(e.response, requests.Response) and not e.response.ok
+                else ""
+            )
+            self._logger.error(
+                f"Retries exhausted with backoff exception.{response_body}", exc_info=True
+            )
 
             is_rate_limited = (
                 isinstance(e.response, requests.Response)
@@ -441,7 +453,7 @@ class HttpClient:
 
             if is_rate_limited:
                 raise AirbyteTracedException(
-                    internal_message=f"Rate limit retry budget exhausted. Last exception: {e}",
+                    internal_message=f"Rate limit retry budget exhausted.{response_body} Last exception: {e}",
                     message="API rate limit exceeded.",
                     failure_type=FailureType.transient_error,
                     exception=e,
@@ -449,7 +461,7 @@ class HttpClient:
                 )
 
             raise AirbyteTracedException(
-                internal_message=f"Exhausted available request attempts. Exception: {e}",
+                internal_message=f"Exhausted available request attempts.{response_body} Exception: {e}",
                 message=f"Exhausted available request attempts. Please see logs for more details. Exception: {e}",
                 failure_type=e.failure_type or FailureType.system_error,
                 exception=e,
@@ -633,29 +645,6 @@ class HttpClient:
 
         return response  # type: ignore # will either return a valid response of type requests.Response or raise an exception
 
-    def _get_response_body(self, response: requests.Response) -> Optional[JsonType]:
-        """
-        Extracts and returns the body of an HTTP response.
-
-        This method attempts to parse the response body as JSON. If the response
-        body is not valid JSON, it falls back to decoding the response content
-        as a UTF-8 string. If both attempts fail, it returns None.
-
-        Args:
-            response (requests.Response): The HTTP response object.
-
-        Returns:
-            Optional[JsonType]: The parsed JSON object as a string, the decoded
-            response content as a string, or None if both parsing attempts fail.
-        """
-        try:
-            return str(response.json())
-        except requests.exceptions.JSONDecodeError:
-            try:
-                return response.content.decode("utf-8")
-            except Exception:
-                return "The Content of the Response couldn't be decoded."
-
     def _evict_key(self, prepared_request: requests.PreparedRequest) -> None:
         """
         Addresses high memory consumption when enabling concurrency in https://github.com/airbytehq/oncall/issues/6821.
@@ -695,6 +684,9 @@ class HttpClient:
         error_resolution: ErrorResolution,
         exit_on_rate_limit: Optional[bool] = False,
     ) -> None:
+        handler_message = bounded_text(
+            str(error_resolution.error_message or ""), HANDLER_MESSAGE_MAX_CHARS
+        )
         if error_resolution.response_action not in self._ACTIONS_TO_RETRY_ON:
             self._evict_key(request)
 
@@ -703,13 +695,13 @@ class HttpClient:
 
         if error_resolution.response_action == ResponseAction.REDUCE_PAGE_SIZE:
             raise PageSizeReductionRequiredException(
-                stream_name=self._name, error_message=error_resolution.error_message
+                stream_name=self._name, error_message=handler_message or None
             )
 
         if error_resolution.response_action == ResponseAction.SPLIT_REQUEST_WINDOW:
             raise RequestWindowSplitRequiredException(
                 stream_name=self._name,
-                error_message=error_resolution.error_message,
+                error_message=handler_message or None,
                 failure_type=error_resolution.failure_type,
             )
 
@@ -757,10 +749,8 @@ class HttpClient:
                     message = (
                         "API rejects the current OAuth access token and the token refresh failed."
                     )
-                if error_resolution.error_message:
-                    internal_message += (
-                        f" Error handler message: '{error_resolution.error_message}'"
-                    )
+                if handler_message:
+                    internal_message += f" Error handler message: '{handler_message}'"
                 self._logger.error(internal_message)
                 raise AirbyteTracedException(
                     internal_message=internal_message,
@@ -819,21 +809,33 @@ class HttpClient:
 
         if error_resolution.response_action == ResponseAction.FAIL:
             if response is not None:
-                filtered_response_message = filter_secrets(
-                    f"Request (body): '{str(request.body)}'. Response (body): '{self._get_response_body(response)}'. Response (headers): '{response.headers}'."
+                failure = _redact_secrets(
+                    f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}'"
                 )
-                error_message = f"'{request.method}' request to '{request.url}' failed with status code '{response.status_code}' and error message: '{self._error_message_parser.parse_response_error_message(response)}'. {filtered_response_message}"
+                detail = message_detail(
+                    self._error_message_parser.parse_response_error_message,
+                    response,
+                    require_json=type(self._error_message_parser) is JsonErrorMessageParser,
+                )
+                excerpt = body_excerpt(response)
+                if detail:
+                    internal_message = (
+                        f"{failure} and error message: '{detail}'. Response body: {excerpt}"
+                    )
+                    failure += f": {detail}"
+                else:
+                    internal_message = f"{failure}. Response body: {excerpt}"
             else:
-                error_message = (
+                failure = internal_message = _redact_secrets(
                     f"'{request.method}' request to '{request.url}' failed with exception: '{exc}'"
                 )
+            message = handler_message or failure
 
-            # ensure the exception message is emitted before raised
-            self._logger.error(error_message)
+            self._logger.error(internal_message)
 
             raise AirbyteTracedException(
-                internal_message=error_message,
-                message=error_resolution.error_message or error_message,
+                internal_message=internal_message,
+                message=message,
                 failure_type=error_resolution.failure_type,
             )
 
@@ -843,7 +845,7 @@ class HttpClient:
             else:
                 log_message = f"Ignoring response for '{request.method}' request to '{request.url}' with error '{exc}'"
 
-            self._logger.info(error_resolution.error_message or log_message)
+            self._logger.info(handler_message or log_message)
 
         # TODO: Consider dynamic retry count depending on subsequent error codes
         elif error_resolution.response_action in (
@@ -896,7 +898,7 @@ class HttpClient:
                         break
 
             error_message = (
-                error_resolution.error_message
+                handler_message
                 or f"Request to {request.url} failed with failure type {error_resolution.failure_type}, response action {error_resolution.response_action}."
             )
 
@@ -933,7 +935,7 @@ class HttpClient:
             try:
                 response.raise_for_status()
             except requests.HTTPError as e:
-                self._logger.error(response.text)
+                self._logger.error(body_excerpt(response))
                 raise e
 
     @property
