@@ -12,7 +12,7 @@ import tempfile
 from collections import defaultdict
 from typing import Any, DefaultDict, Iterable, List, Mapping, Optional
 
-import orjson
+import meteorjson as orjson
 
 from airbyte_cdk.connector import TConfig
 from airbyte_cdk.exception_handler import init_uncaught_exception_handler

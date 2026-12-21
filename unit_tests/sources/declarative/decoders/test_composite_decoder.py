@@ -304,7 +304,7 @@ def test_composite_raw_decoder_orjson_parser_error(requests_mock):
 
     composite_raw_decoder = CompositeRawDecoder(parser=JsonParser(encoding="utf-8"))
 
-    with patch("orjson.loads", side_effect=Exception("test")):
+    with patch("meteorjson.loads", side_effect=Exception("test")):
         assert [{"test": "test"}] == list(composite_raw_decoder.decode(response))
 
 
@@ -315,10 +315,24 @@ def test_composite_raw_decoder_raises_traced_exception_when_both_parsers_fail(re
 
     composite_raw_decoder = CompositeRawDecoder(parser=JsonParser(encoding="utf-8"))
 
-    with patch("orjson.loads", side_effect=Exception("test")):
+    with patch("meteorjson.loads", side_effect=Exception("test")):
         with patch("json.loads", side_effect=Exception("test")):
             with pytest.raises(AirbyteTracedException):
                 list(composite_raw_decoder.decode(response))
+
+
+def test_json_parser_keeps_keys_with_colliding_hashes_apart():
+    parser = JsonParser()
+    # The parser caches object keys by a 64-bit hash, and these two keys have the same hash.
+    colliding_key = "group:tkim2bobgfja6gmln7n"
+
+    assert list(parser.parse(BytesIO(b'{"admin":false}'))) == [{"admin": False}]
+    assert list(parser.parse(BytesIO(b'{"%s":true}' % colliding_key.encode()))) == [
+        {colliding_key: True}
+    ]
+    assert list(parser.parse(BytesIO(b'{"admin":false,"%s":true}' % colliding_key.encode()))) == [
+        {"admin": False, colliding_key: True}
+    ]
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf", "iso-8859-1"])
@@ -530,7 +544,7 @@ def test_json_items_parser_composes_with_gzip(requests_mock) -> None:
 def test_json_items_parser_yields_floats_not_decimals(requests_mock) -> None:
     """Non-integer numbers must be parsed as float (not Decimal) so downstream JSON
     serialization (orjson) does not fail on Decimal values."""
-    import orjson
+    import meteorjson as orjson
 
     payload = {"data": [{"ratio": 0.5, "rank": 3, "amount": 0.0000}]}
     requests_mock.register_uri(

@@ -9,6 +9,7 @@ from typing import Any, List
 import dpath.util
 
 from airbyte_cdk.sources.declarative.interpolation.interpolated_string import InterpolatedString
+from airbyte_cdk.sources.declarative.validators.validate_regex import ValidateRegex
 from airbyte_cdk.sources.declarative.validators.validation_strategy import ValidationStrategy
 from airbyte_cdk.sources.declarative.validators.validator import Validator
 
@@ -51,7 +52,7 @@ class DpathValidator(Validator):
             try:
                 values = dpath.values(input_data, path)
                 for value in values:
-                    self.strategy.validate(value)
+                    self._validate_value(value, path)
             except KeyError as e:
                 logger.info(f"Validation skipped. Key not found: {e}")
                 return
@@ -59,7 +60,13 @@ class DpathValidator(Validator):
         else:
             try:
                 value = dpath.get(input_data, path)
-                self.strategy.validate(value)
+                self._validate_value(value, path)
             except KeyError as e:
                 logger.info(f"Validation skipped. Key not found: {e}")
                 return
+
+    def _validate_value(self, value: Any, path: List[str]) -> None:
+        if isinstance(self.strategy, ValidateRegex):
+            self.strategy.validate(value, field_path="/".join(str(segment) for segment in path))
+        else:
+            self.strategy.validate(value)

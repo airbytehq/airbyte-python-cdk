@@ -1,13 +1,11 @@
-name: Community PR Welcome Message
+# Posts a welcome comment, from `.github/pr-welcome-internal.md`, on pull requests opened or
+# reopened from branches in this repo.
+#
+# - Skips forks: their token is read-only, so the comment would fail. `label-community-prs.yml`
+#   posts the community welcome instead.
+# - Renders the template with `jq` in a script step, so no third-party image runs in this job.
 
-# This workflow automatically adds a welcome message to PRs from community contributors (forks)
-# It includes CDK usage instructions and other helpful resources for testing changes
-#
-# MANUAL TESTING INSTRUCTIONS:
-# To manually test this workflow, temporarily uncomment the "synchronize" event type as a workflow trigger.
-# Then the workflow will run for all new commits.
-#
-# Before merging, remember to again comment-out the "synchronize" clause and uncomment the `if:` condition.
+name: PR Welcome Message
 
 on:
   pull_request:
@@ -17,30 +15,39 @@ on:
       # Toggle this line, uncommenting for testing:
       # - synchronize
 
+permissions:
+  contents: read
+
+cache-mode: none
+
 jobs:
   welcome-contributor:
     name: PR Welcome Message
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
-      contents: read
-      issues: write
-      pull-requests: write
+      contents: read # check out the welcome template
+      issues: write # post the welcome comment
+      pull-requests: write # post the welcome comment
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Render template
-        id: template
-        uses: chuhlomin/render-template@v1.4
-        with:
-          # Use a different template for internal vs forks (community)
-          template: ${{ github.event.pull_request.head.repo.fork == true && '.github/pr-welcome-community.md' || '.github/pr-welcome-internal.md' }}
-          vars: |
-            repo_name: ${{ github.event.pull_request.head.repo.full_name }}
-            branch_name: ${{ github.event.pull_request.head.ref }}
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          TEMPLATE: .github/pr-welcome-internal.md
+        # A branch name can hold quotes and other shell characters: show a placeholder then.
+        run: |
+          set -euo pipefail
+          jq -Rjs --arg branch "$BRANCH_NAME" '
+            ($branch | if test("^[A-Za-z0-9._/-]+$") then . else "<branch-name>" end) as $branch
+            | gsub("\\{\\{ \\.branch_name \\}\\}"; $branch)' "$TEMPLATE" > "$RUNNER_TEMP/welcome.md"
 
       - name: Create comment
         uses: peter-evans/create-or-update-comment@v4.0.0
         with:
           issue-number: ${{ github.event.pull_request.number }}
-          body: ${{ steps.template.outputs.result }}
+          body-path: ${{ runner.temp }}/welcome.md

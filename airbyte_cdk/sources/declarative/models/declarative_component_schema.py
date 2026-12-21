@@ -109,7 +109,7 @@ class CheckDynamicStream(BaseModel):
     )
     config_overrides: Optional[Dict[str, Any]] = Field(
         None,
-        description="Values overlaid onto the connector config for the duration of the check operation only. Use this when a check must behave differently from a sync - for example a shorter rate limit wait budget, so that check fails fast with a clear message instead of sleeping until the quota resets. Keys should be fields declared in the connector's spec. Values are used as-is. They are not interpolated, a `$ref` inside them is not resolved, they replace a nested object rather than deep-merging into it, and they are applied after config migrations and transformations have run, so a field derived from an overridden field is not recomputed. Keys must be strings, and two combinations are rejected outright. Keys prefixed with `__airbyte` belong to the platform rather than to the connector's spec. And a manifest that declares a `refresh_token_updater` cannot use this field at all, because a token refresh during check emits the whole config it was handed as a CONNECTOR_CONFIG control message, which the platform persists - so a check-only override would become the connection's saved config and apply to every later sync.",
+        description="Values overlaid onto the connector config for the duration of the check operation only. Use this when a check must behave differently from a sync - for example a shorter rate limit wait budget, so that check fails fast with a clear message instead of sleeping until the quota resets. Keys should be fields declared in the connector's spec. Values are used as-is. They are not interpolated, a `$ref` inside them is not resolved, they replace a nested object rather than deep-merging into it, and they are applied after config migrations and transformations have run, so a field derived from an overridden field is not recomputed. Keys must be strings, and keys prefixed with `__airbyte` are rejected because they belong to the platform rather than to the connector's spec. A manifest that declares a `refresh_token_updater` can use this field - a token refresh during check emits the config as a CONNECTOR_CONFIG control message, which the platform persists, and that message leaves the overrides out. Two combinations with a `refresh_token_updater` are rejected, an override of a top-level key the updater writes tokens under (`credentials` by default) and a `CustomAuthenticator` that declares the updater.",
         examples=[{"max_waiting_time": 0}, {"page_size": 1}],
         title="Config Overrides",
     )
@@ -473,7 +473,7 @@ class RefreshTokenUpdater(BaseModel):
     )
     refresh_token_error_status_codes: Optional[List[int]] = Field(
         [],
-        description="Status Codes to Identify refresh token error in response (Refresh Token Error Key and Refresh Token Error Values should be also specified). Responses with one of the error status code and containing an error value will be flagged as a config error",
+        description="Status Codes to Identify refresh token error in response (Refresh Token Error Key and Refresh Token Error Values should be also specified). Responses with one of the error status code and containing an error value will be flagged as a config error. A 2xx status can be listed for a provider that reports the error in the body of a successful response",
         examples=[[400, 500]],
         title="(Deprecated - Use the same field on the OAuthAuthenticator level) Refresh Token Error Status Codes",
     )
@@ -1011,6 +1011,12 @@ class OauthConnectorInputSpecification(BaseModel):
         description="The DeclarativeOAuth Specific list of strings to indicate which keys should be extracted and returned back to the input config.",
         examples=[["access_token", "refresh_token", "other_field"]],
         title="Extract Output",
+    )
+    optional_extract_output: Optional[List[str]] = Field(
+        None,
+        description="The DeclarativeOAuth Specific list of strings to indicate which keys should be extracted and returned back to the input config when the token response contains them.\nA key missing from the response is skipped, where a missing `extract_output` key fails the OAuth flow.\nUse it for values a provider returns only for some apps, for example a `refresh_token` that is issued only when the app has expiring tokens turned on.",
+        examples=[["refresh_token", "expires_in"]],
+        title="Optional Extract Output",
     )
     state: Optional[State] = Field(
         None,
@@ -1621,6 +1627,22 @@ class RequestBodyGraphQlQuery(BaseModel):
     query: str = Field(..., description="The GraphQL query to be executed")
 
 
+class ValidateRegex(BaseModel):
+    type: Literal["ValidateRegex"]
+    pattern: str = Field(
+        ...,
+        description="Python regular expression that must match the entire string value. Shorthand character classes such as \\d, \\w, and \\s are Unicode-aware by default. For ASCII-only matching, use explicit classes such as [0-9] or the (?a) flag.",
+        examples=["[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"],
+        title="Pattern",
+    )
+    error_message: Optional[str] = Field(
+        None,
+        description="Optional guidance for correcting an invalid value.",
+        examples=["Enter a single tenant label."],
+        title="Error Message",
+    )
+
+
 class ValidateAdheresToSchema(BaseModel):
     type: Literal["ValidateAdheresToSchema"]
     base_schema: Union[str, Dict[str, Any]] = Field(
@@ -1879,7 +1901,7 @@ class CheckStream(BaseModel):
     dynamic_streams_check_configs: Optional[List[DynamicStreamCheckConfig]] = None
     config_overrides: Optional[Dict[str, Any]] = Field(
         None,
-        description="Values overlaid onto the connector config for the duration of the check operation only. Use this when a check must behave differently from a sync - for example a shorter rate limit wait budget, so that check fails fast with a clear message instead of sleeping until the quota resets. Keys should be fields declared in the connector's spec. Values are used as-is. They are not interpolated, a `$ref` inside them is not resolved, they replace a nested object rather than deep-merging into it, and they are applied after config migrations and transformations have run, so a field derived from an overridden field is not recomputed. Keys must be strings, and two combinations are rejected outright. Keys prefixed with `__airbyte` belong to the platform rather than to the connector's spec. And a manifest that declares a `refresh_token_updater` cannot use this field at all, because a token refresh during check emits the whole config it was handed as a CONNECTOR_CONFIG control message, which the platform persists - so a check-only override would become the connection's saved config and apply to every later sync.",
+        description="Values overlaid onto the connector config for the duration of the check operation only. Use this when a check must behave differently from a sync - for example a shorter rate limit wait budget, so that check fails fast with a clear message instead of sleeping until the quota resets. Keys should be fields declared in the connector's spec. Values are used as-is. They are not interpolated, a `$ref` inside them is not resolved, they replace a nested object rather than deep-merging into it, and they are applied after config migrations and transformations have run, so a field derived from an overridden field is not recomputed. Keys must be strings, and keys prefixed with `__airbyte` are rejected because they belong to the platform rather than to the connector's spec. A manifest that declares a `refresh_token_updater` can use this field - a token refresh during check emits the config as a CONNECTOR_CONFIG control message, which the platform persists, and that message leaves the overrides out. Two combinations with a `refresh_token_updater` are rejected, an override of a top-level key the updater writes tokens under (`credentials` by default) and a `CustomAuthenticator` that declares the updater.",
         examples=[{"max_waiting_time": 0}, {"page_size": 1}],
         title="Config Overrides",
     )
@@ -2232,7 +2254,7 @@ class OAuthAuthenticator(BaseModel):
     )
     refresh_token_error_status_codes: Optional[List[int]] = Field(
         None,
-        description="Status Codes to Identify refresh token error in response (Refresh Token Error Key and Refresh Token Error Values should be also specified). Responses with one of the error status code and containing an error value will be flagged as a config error",
+        description="Status Codes to Identify refresh token error in response (Refresh Token Error Key and Refresh Token Error Values should be also specified). Responses with one of the error status code and containing an error value will be flagged as a config error. A 2xx status can be listed for a provider that reports the error in the body of a successful response",
         examples=[[400, 500]],
         title="Refresh Token Error Status Codes",
     )
@@ -2521,10 +2543,12 @@ class DpathValidator(BaseModel):
         ],
         title="Field Path",
     )
-    validation_strategy: Union[ValidateAdheresToSchema, CustomValidationStrategy] = Field(
-        ...,
-        description="The condition that the specified config value will be evaluated against",
-        title="Validation Strategy",
+    validation_strategy: Union[ValidateAdheresToSchema, ValidateRegex, CustomValidationStrategy] = (
+        Field(
+            ...,
+            description="The condition that the specified config value will be evaluated against",
+            title="Validation Strategy",
+        )
     )
 
 

@@ -78,6 +78,19 @@ class DefaultErrorResolutionTest(TestCase):
             and str(response.status_code) in error_resolution.error_message
         )
 
+    def test_fallback_bounds_reason_and_preserves_json_detail(self) -> None:
+        response = self._create_response(422)
+        response.reason = f"{_A_SECRET} " + "x" * 2_000
+        response._content = b'{"message":"Use a supported date range."}'
+
+        message = create_fallback_error_resolution(response).error_message
+        assert message
+        reason, separator, detail = message.partition("`: ")
+        assert separator
+        assert reason.startswith("Response was not ok: `422 Client Error: ****")
+        assert len(reason.removeprefix("Response was not ok: `")) == 1_000
+        assert detail == "Use a supported date range."
+
     def _create_response(self, status_code: int) -> requests.Response:
         with requests_mock.Mocker() as http_mocker:
             http_mocker.get(_A_URL, status_code=status_code)

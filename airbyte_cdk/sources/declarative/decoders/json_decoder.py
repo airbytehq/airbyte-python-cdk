@@ -7,7 +7,6 @@ from dataclasses import InitVar, dataclass
 from gzip import decompress
 from typing import Any, Generator, List, Mapping, MutableMapping, Optional
 
-import orjson
 import requests
 
 from airbyte_cdk.sources.declarative.decoders import CompositeRawDecoder, JsonParser

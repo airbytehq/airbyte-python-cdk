@@ -13,7 +13,7 @@ from io import BufferedIOBase, TextIOWrapper
 from typing import Any, List, Optional
 
 import ijson
-import orjson
+import meteorjson as orjson
 import requests
 from typing_extensions import Buffer
 

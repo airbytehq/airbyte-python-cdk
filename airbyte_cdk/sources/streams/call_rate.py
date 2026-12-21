@@ -811,7 +811,7 @@ class LimiterMixin(MIXIN_BASE):
                     message="The API redirected the request to a different origin. Configure the requester to use the final endpoint directly.",
                     failure_type=FailureType.config_error,
                 )
-        super().rebuild_auth(prepared_request, response)
+        super().rebuild_auth(prepared_request, response)  # type: ignore[no-untyped-call]
 
     def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
         """Send a request with rate-limiting."""

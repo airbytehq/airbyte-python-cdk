@@ -83,14 +83,14 @@ python-calamine = { version = ">=0.2.3,<0.9.0", optional = true }  # TODO: Remov
 openpyxl = { version = "^3.1.0", optional = true }
 python-snappy = { version = "0.7.3", optional = true }  # TODO: remove if unused
 tiktoken = { version = ">=0.8.0,<0.15.0", optional = true }
-nltk = { version = ">=3.10.4", optional = true }
+nltk = { version = "3.10.4", optional = true }
 unstructured = { version = "0.10.27", extras = ["docx", "pptx"], optional = true }
 "unstructured.pytesseract" = { version = ">=0.3.12", optional = true }
 pyjwt = "^2.14.0"
 cryptography = ">=50.0.0"
 pytz = ">=2024.2"
 pytest = {version = "^7", optional = true }
-orjson = "^3.10.7"
+meteorjson = { version = "~3.13.0", extras = ["orjson"] }  # Patched fork of `orjson`, capped below 3.14 so a new minor release is a reviewed upgrade. The `orjson` extra keeps `import orjson` working for connectors and maps it to `meteorjson`.
 ijson = "^3.3.0"  # Streaming JSON parser used by `JsonItemsParser` to handle very large response bodies without OOMing.
 serpyco-rs = "^1.10.2"
 sqlalchemy = {version = "^2.0,!=2.0.36", optional = true }
@@ -131,7 +131,7 @@ deptry = "^0.23.0"
 dagger-io = "0.19.0"
 
 [tool.poetry.extras]
-file-based = ["avro", "fastavro", "pyarrow", "unstructured", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow", "nltk"]
+file-based = ["avro", "fastavro", "pyarrow", "unstructured", "nltk", "pdf2image", "pdfminer.six", "unstructured.pytesseract", "pytesseract", "markdown", "python-calamine", "openpyxl", "python-snappy", "pillow"]
 vector-db-based = ["langchain_community", "langchain_core", "langchain_text_splitters", "openai", "cohere", "tiktoken", "pillow"]
 sql = ["sqlalchemy"]
 dev = ["pytest"]
@@ -245,7 +245,8 @@ exclude = [
 DEP001 = [
   # These are imported but not declared:
   "source_declarative_manifest",  # Imported only in dynamic import tests, not in main code
-  "google"  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "google",  # Imported via google.cloud.secretmanager_v1 which is provided by google-cloud-secret-manager
+  "annotationlib",  # Standard library from Python 3.14, imported only on that version
 ]
 
 # DEP002: Project should not contain unused dependencies.
@@ -257,6 +258,7 @@ DEP002 = [
   "google-cloud-secret-manager",  # Deptry can't detect that `google.cloud.secretmanager_v1` uses this package
   "dateparser",  # Used by `source-amazon-seller-partner` for parsing string-formatted dates w/ timezone abbreviations. May add to `AirbyteDateTime`.
   "unidecode",  # IMPORTANT: DO NOT USE. Added to support source-google-sheets migration. This dep is deprecated in favour of `anyascii` and is slated for removal.
+  "datadog",  # Imported with `importlib` in `manifest_server/helpers/metrics.py`, which Deptry can't detect
 
   # TODO: Remove these dependencies if not needed:
   "avro",  # Only imported in `unit_tests` code
