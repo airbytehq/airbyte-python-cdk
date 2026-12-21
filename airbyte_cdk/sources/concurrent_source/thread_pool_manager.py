@@ -3,7 +3,7 @@
 #
 import logging
 import threading
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from typing import Any, Callable, List, Optional
 
 
@@ -62,7 +62,11 @@ class ThreadPoolManager:
                 if future.done():
                     # Only call future.exception() if the future is known to be done because it will block until the future is done.
                     # See https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Future.exception
-                    optional_exception = future.exception()
+                    futures.pop(index)
+                    try:
+                        optional_exception = future.exception()
+                    except CancelledError:
+                        continue
                     if optional_exception:
                         # Exception handling should be done in the main thread. Hence, we only store the exception and expect the main
                         # thread to call raise_if_exception
@@ -71,11 +75,8 @@ class ThreadPoolManager:
                         self._most_recently_seen_exception = RuntimeError(
                             f"Failed processing a future: {optional_exception}. Please contact the Airbyte team."
                         )
-                    futures.pop(index)
 
-    def _shutdown(self) -> None:
-        # Without a way to stop the threads that have already started, this will not stop the Python application. We are fine today with
-        # this imperfect approach because we only do this in case of `self._most_recently_seen_exception` which we don't expect to happen
+    def shutdown(self) -> None:
         self._threadpool.shutdown(wait=False, cancel_futures=True)
 
     def is_done(self) -> bool:
@@ -108,8 +109,8 @@ class ThreadPoolManager:
                 )
                 self._stop_and_raise_exception(exception)
             else:
-                self._shutdown()
+                self.shutdown()
 
     def _stop_and_raise_exception(self, exception: BaseException) -> None:
-        self._shutdown()
+        self.shutdown()
         raise exception

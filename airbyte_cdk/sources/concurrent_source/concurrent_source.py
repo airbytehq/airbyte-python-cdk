@@ -5,6 +5,7 @@
 import concurrent
 import logging
 from queue import Queue
+from threading import Event
 from typing import Iterable, Iterator, List, Optional
 
 from airbyte_cdk.models import AirbyteMessage
@@ -46,6 +47,8 @@ class ConcurrentSource:
         message_repository: MessageRepository,
         queue: Optional[Queue[QueueItem]] = None,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+        *,
+        stop_event: Optional[Event] = None,
     ) -> "ConcurrentSource":
         if initial_number_of_partitions_to_generate < 1:
             raise ValueError(
@@ -72,6 +75,7 @@ class ConcurrentSource:
             message_repository=message_repository,
             initial_number_partitions_to_generate=initial_number_of_partitions_to_generate,
             timeout_seconds=timeout_seconds,
+            stop_event=stop_event,
         )
 
     def __init__(
@@ -83,6 +87,8 @@ class ConcurrentSource:
         message_repository: MessageRepository = InMemoryMessageRepository(),
         initial_number_partitions_to_generate: int = 1,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+        *,
+        stop_event: Optional[Event] = None,
     ) -> None:
         """
         :param threadpool: The threadpool to submit tasks to
@@ -97,6 +103,7 @@ class ConcurrentSource:
         self._slice_logger = slice_logger
         self._message_repository = message_repository
         self._initial_number_partitions_to_generate = initial_number_partitions_to_generate
+        self._stop_event = stop_event if stop_event is not None else Event()
 
         # We set a maxsize to for the main thread to process record items when the queue size grows. This assumes that there are less
         # threads generating partitions that than are max number of workers. If it weren't the case, we could have threads only generating
@@ -111,7 +118,7 @@ class ConcurrentSource:
         self._logger.info("Starting syncing")
         concurrent_stream_processor = ConcurrentReadProcessor(
             streams,
-            PartitionEnqueuer(self._queue, self._threadpool),
+            PartitionEnqueuer(self._queue, self._threadpool, stop_event=self._stop_event),
             self._threadpool,
             self._logger,
             self._slice_logger,
@@ -119,19 +126,27 @@ class ConcurrentSource:
             PartitionReader(
                 self._queue,
                 PartitionLogger(self._slice_logger, self._logger, self._message_repository),
+                stop_event=self._stop_event,
             ),
             max_concurrent_partition_generators=self._initial_number_partitions_to_generate,
         )
 
-        # Enqueue initial partition generation tasks
-        yield from self._submit_initial_partition_generators(concurrent_stream_processor)
+        completed = False
+        try:
+            # Enqueue initial partition generation tasks
+            yield from self._submit_initial_partition_generators(concurrent_stream_processor)
 
-        # Read from the queue until all partitions were generated and read
-        yield from self._consume_from_queue(
-            self._queue,
-            concurrent_stream_processor,
-        )
-        self._threadpool.check_for_errors_and_shutdown()
+            # Read from the queue until all partitions were generated and read
+            yield from self._consume_from_queue(
+                self._queue,
+                concurrent_stream_processor,
+            )
+            self._threadpool.check_for_errors_and_shutdown()
+            completed = True
+        finally:
+            if not completed:
+                self._stop_event.set()
+                self._threadpool.shutdown()
         self._logger.info("Finished syncing")
 
     def _submit_initial_partition_generators(
