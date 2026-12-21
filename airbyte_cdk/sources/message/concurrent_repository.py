@@ -8,6 +8,7 @@ from typing import Callable, Iterable
 from airbyte_cdk.models import AirbyteMessage, Level
 from airbyte_cdk.sources.message.repository import LogMessage, MessageRepository
 from airbyte_cdk.sources.streams.concurrent.partitions.types import QueueItem
+from airbyte_cdk.sources.streams.concurrent.queue_utils import put_until_stopped
 
 logger = logging.getLogger("airbyte")
 
@@ -34,12 +35,13 @@ class ConcurrentMessageRepository(MessageRepository):
     To prevent this, the main thread uses non-blocking put(block=False). If the queue
     is full, messages are buffered in _pending and drained via consume_queue(), which
     the main thread calls after processing every queue item.
-    Worker threads continue using blocking put() for normal backpressure.
+    Worker threads wait for queue space until the concurrent read is stopped.
     """
 
     def __init__(self, queue: Queue[QueueItem], message_repository: MessageRepository):
         self._queue = queue
         self._decorated_message_repository = message_repository
+        self._stop_event: threading.Event | None = None
         # Capture the thread ID of the consumer (main thread) at construction time.
         # This is always the main thread because ConcurrentSource.__init__ (and the
         # declarative source that creates this repository) runs on the main thread.
@@ -48,6 +50,9 @@ class ConcurrentMessageRepository(MessageRepository):
         # because the queue was full. Drained by consume_queue().
         # deque.append() and deque.popleft() are atomic in CPython (GIL-protected).
         self._pending: deque[AirbyteMessage] = deque()
+
+    def set_stop_event(self, stop_event: threading.Event) -> None:
+        self._stop_event = stop_event
 
     def _put_on_queue(self, message: AirbyteMessage) -> None:
         """Put a message on the shared queue, with deadlock prevention for the main thread."""
@@ -59,8 +64,7 @@ class ConcurrentMessageRepository(MessageRepository):
             except Full:
                 self._pending.append(message)
         else:
-            # Worker thread: blocking put for normal backpressure.
-            self._queue.put(message)
+            put_until_stopped(self._queue, message, self._stop_event)
 
     def emit_message(self, message: AirbyteMessage) -> None:
         self._decorated_message_repository.emit_message(message)

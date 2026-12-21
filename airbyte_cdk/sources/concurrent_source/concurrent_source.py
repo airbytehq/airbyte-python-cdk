@@ -16,6 +16,7 @@ from airbyte_cdk.sources.concurrent_source.partition_generation_completed_sentin
 from airbyte_cdk.sources.concurrent_source.stream_thread_exception import StreamThreadException
 from airbyte_cdk.sources.concurrent_source.thread_pool_manager import ThreadPoolManager
 from airbyte_cdk.sources.message import InMemoryMessageRepository, MessageRepository
+from airbyte_cdk.sources.message.concurrent_repository import ConcurrentMessageRepository
 from airbyte_cdk.sources.streams.concurrent.abstract_stream import AbstractStream
 from airbyte_cdk.sources.streams.concurrent.partition_enqueuer import PartitionEnqueuer
 from airbyte_cdk.sources.streams.concurrent.partition_reader import PartitionLogger, PartitionReader
@@ -111,6 +112,8 @@ class ConcurrentSource:
     ) -> Iterator[AirbyteMessage]:
         self._logger.info("Starting syncing")
         stop_event = Event()
+        if isinstance(self._message_repository, ConcurrentMessageRepository):
+            self._message_repository.set_stop_event(stop_event)
         concurrent_stream_processor = ConcurrentReadProcessor(
             streams,
             PartitionEnqueuer(self._queue, self._threadpool, stop_event=stop_event),
