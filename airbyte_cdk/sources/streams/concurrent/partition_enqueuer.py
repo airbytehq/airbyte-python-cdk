@@ -3,6 +3,7 @@
 #
 import time
 from queue import Queue
+from threading import Event
 
 from airbyte_cdk.sources.concurrent_source.partition_generation_completed_sentinel import (
     PartitionGenerationCompletedSentinel,
@@ -11,6 +12,7 @@ from airbyte_cdk.sources.concurrent_source.stream_thread_exception import Stream
 from airbyte_cdk.sources.concurrent_source.thread_pool_manager import ThreadPoolManager
 from airbyte_cdk.sources.streams.concurrent.abstract_stream import AbstractStream
 from airbyte_cdk.sources.streams.concurrent.partitions.types import QueueItem
+from airbyte_cdk.sources.streams.concurrent.queue_utils import put_until_stopped
 
 
 class PartitionEnqueuer:
@@ -23,6 +25,7 @@ class PartitionEnqueuer:
         queue: Queue[QueueItem],
         thread_pool_manager: ThreadPoolManager,
         sleep_time_in_seconds: float = 0.1,
+        stop_event: Event | None = None,
     ) -> None:
         """
         :param queue:  The queue to put the partitions in.
@@ -31,6 +34,7 @@ class PartitionEnqueuer:
         self._queue = queue
         self._thread_pool_manager = thread_pool_manager
         self._sleep_time_in_seconds = sleep_time_in_seconds
+        self._stop_event = stop_event
 
     def generate_partitions(self, stream: AbstractStream) -> None:
         """
@@ -43,6 +47,8 @@ class PartitionEnqueuer:
         This method is meant to be called in a separate thread.
         """
         try:
+            if self._stop_event is not None and self._stop_event.is_set():
+                return
             for partition in stream.generate_partitions():
                 # Adding partitions to the queue generates futures. To avoid having too many futures, we throttle here. We understand that
                 # we might add more futures than the limit by throttling in the threads while it is the main thread that actual adds the
@@ -56,9 +62,21 @@ class PartitionEnqueuer:
                 # Also note that prune_to_validate_has_reached_futures_limit has a lock while pruning which might create a bottleneck in
                 # terms of performance.
                 while self._thread_pool_manager.prune_to_validate_has_reached_futures_limit():
-                    time.sleep(self._sleep_time_in_seconds)
-                self._queue.put(partition)
-            self._queue.put(PartitionGenerationCompletedSentinel(stream))
+                    if self._stop_event is None:
+                        time.sleep(self._sleep_time_in_seconds)
+                    elif self._stop_event.wait(self._sleep_time_in_seconds):
+                        return
+                if not put_until_stopped(self._queue, partition, self._stop_event):
+                    return
+                if self._stop_event is not None and self._stop_event.is_set():
+                    return
+            put_until_stopped(
+                self._queue, PartitionGenerationCompletedSentinel(stream), self._stop_event
+            )
         except Exception as e:
-            self._queue.put(StreamThreadException(e, stream.name))
-            self._queue.put(PartitionGenerationCompletedSentinel(stream))
+            if put_until_stopped(
+                self._queue, StreamThreadException(e, stream.name), self._stop_event
+            ):
+                put_until_stopped(
+                    self._queue, PartitionGenerationCompletedSentinel(stream), self._stop_event
+                )

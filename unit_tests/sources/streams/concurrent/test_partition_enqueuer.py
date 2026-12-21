@@ -3,6 +3,7 @@
 #
 import unittest
 from queue import Queue
+from threading import Event
 from typing import Callable, Iterable, List
 from unittest.mock import Mock, patch
 
@@ -70,6 +71,20 @@ class PartitionEnqueuerTest(unittest.TestCase):
         self._partition_generator.generate_partitions(stream)
 
         assert mocked_sleep.call_count == 2
+
+    def test_stopping_while_throttled_does_not_enqueue_partitions(self) -> None:
+        self._thread_pool_manager.prune_to_validate_has_reached_futures_limit.return_value = True
+        stop_event = Mock(spec=Event)
+        stop_event.is_set.return_value = False
+        stop_event.wait.return_value = True
+        partition_enqueuer = PartitionEnqueuer(
+            self._queue, self._thread_pool_manager, stop_event=stop_event
+        )
+
+        partition_enqueuer.generate_partitions(self._a_stream(_SOME_PARTITIONS))
+
+        stop_event.wait.assert_called_once()
+        assert self._queue.empty()
 
     def test_given_exception_when_generate_partitions_then_return_exception_and_sentinel(self):
         stream = Mock(spec=AbstractStream)
