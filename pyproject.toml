@@ -62,7 +62,7 @@ requests_cache = "*"
 rich = "*"  # Use whichever version meets other constraints
 rich-click = "^1.8.8"
 typing-extensions = "*"  # Transitive dependency used directly in code
-urllib3 = "*"  # Transitive dependency used directly in code
+urllib3 = ">=2.8.0,<3"  # Transitive dependency used directly in code
 wcmatch = "10.0"
 # Extras depedencies
 avro = { version = ">=1.11.2,<1.13.0", optional = true }  # TODO: Move into dev dependencies if only used in tests
@@ -86,17 +86,17 @@ tiktoken = { version = ">=0.8.0,<0.15.0", optional = true }
 nltk = { version = "3.10.4", optional = true }
 unstructured = { version = "0.10.27", extras = ["docx", "pptx"], optional = true }
 "unstructured.pytesseract" = { version = ">=0.3.12", optional = true }
-pyjwt = "^2.8.0"
-cryptography = ">=44.0.0,!=45.0.0,!=45.0.1"  # 45.0.0-45.0.1 had regressions (pyca/cryptography#12958); upper cap removed so >=48.0.1 (ASN.1 OOB read fix) can be installed
+pyjwt = "^2.14.0"
+cryptography = ">=50.0.0"
 pytz = ">=2024.2"
 pytest = {version = "^7", optional = true }
 meteorjson = { version = "~3.13.0", extras = ["orjson"] }  # Patched fork of `orjson`, capped below 3.14 so a new minor release is a reviewed upgrade. The `orjson` extra keeps `import orjson` working for connectors and maps it to `meteorjson`.
 ijson = "^3.3.0"  # Streaming JSON parser used by `JsonItemsParser` to handle very large response bodies without OOMing.
 serpyco-rs = "^1.10.2"
 sqlalchemy = {version = "^2.0,!=2.0.36", optional = true }
-fastapi = { version = ">=0.116.1", optional = true }
+fastapi = { version = ">=0.165.0", optional = true }
 uvicorn = { version = ">=0.35.0", optional = true}
-ddtrace = { version = "^3", optional = true }
+ddtrace = { version = "^4.15.6", optional = true }
 datadog = { version = "^0.52", optional = true }
 xmltodict = ">=0.13,<0.15"
 anyascii = "^0.3.2"
