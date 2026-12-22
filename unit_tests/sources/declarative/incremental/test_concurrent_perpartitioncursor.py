@@ -1025,7 +1025,8 @@ CONFIG = {
                 "parent_state": {},
                 "state": {"created_at": VOTE_100_CREATED_AT},
             },
-            1,
+            # the incoming global state when the first partition closes, then the final state
+            2,
         ),
     ],
 )
@@ -4621,8 +4622,62 @@ def test_given_failed_partition_and_incoming_checkpoint_when_ensure_state_emitte
 
     cursor.ensure_at_least_one_state_emitted()
 
-    assert cursor._message_repository.emit_message.call_count == 1
+    # one message when the partition closes, one from `ensure_at_least_one_state_emitted`
+    assert cursor._message_repository.emit_message.call_count == 2
     assert cursor.state["state"] == {"updated_at": "2024-01-01T00:00:00Z"}
+
+
+_SAVED_GLOBAL_STATE = {
+    "use_global_cursor": True,
+    "state": {"updated_at": "2024-01-01T00:00:00Z"},
+    "lookback_window": 5,
+}
+
+
+def test_given_global_checkpoint_when_partitions_close_then_incoming_state_emitted_once_per_interval(
+    mocker,
+):
+    partitions = [StreamSlice(partition={"id": str(i)}, cursor_slice={}) for i in range(2)]
+    cursor = _global_cursor_over(iter(partitions), stream_state=_SAVED_GLOBAL_STATE)
+    slices = list(cursor.stream_slices())
+    cursor.observe(
+        Record(
+            data={"updated_at": "2024-06-01T00:00:00Z"},
+            stream_name="test_stream",
+            associated_slice=slices[0],
+        )
+    )
+    mock_time = mocker.patch("time.time")
+
+    emitted_messages = []
+    for stream_slice, current_time in zip(slices, (1000, 1600, 1601, 2300)):
+        mock_time.return_value = current_time
+        _close(cursor, stream_slice)
+        emitted_messages.append(cursor._message_repository.emit_message.call_count)
+
+    assert emitted_messages == [1, 1, 2, 3]
+    # the record seen during the read does not move the state before the stream completes
+    assert [
+        call.args[2]
+        for call in cursor._connector_state_manager.update_state_for_stream.call_args_list
+    ] == [_SAVED_GLOBAL_STATE] * 3
+
+
+def test_given_global_cursor_and_no_checkpoint_when_partitions_close_then_no_state_emitted(mocker):
+    mocker.patch.object(ConcurrentPerPartitionCursor, "STATE_EMIT_INTERVAL_SECONDS", -1)
+    cursor = _global_cursor_over(iter([StreamSlice(partition={"id": "1"}, cursor_slice={})]))
+    slices = list(cursor.stream_slices())
+    cursor.observe(
+        Record(
+            data={"updated_at": "2024-06-01T00:00:00Z"},
+            stream_name="test_stream",
+            associated_slice=slices[0],
+        )
+    )
+    for stream_slice in slices:
+        _close(cursor, stream_slice)
+
+    assert cursor._message_repository.emit_message.call_count == 0
 
 
 def _partitions_failing_after_second():
@@ -4637,7 +4692,7 @@ def _partitions_failing_after_second():
         pytest.param({}, 0, None, id="no_incoming_state"),
         pytest.param(
             {"use_global_cursor": True, "state": {"updated_at": "2024-01-01T00:00:00Z"}},
-            1,
+            2,
             {"updated_at": "2024-01-01T00:00:00Z"},
             id="incoming_global_state",
         ),
