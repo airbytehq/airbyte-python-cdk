@@ -24,7 +24,9 @@ from airbyte_cdk.models import (
 from airbyte_cdk.sources.declarative.concurrent_declarative_source import (
     ConcurrentDeclarativeSource,
 )
+from airbyte_cdk.sources.declarative.incremental import ConcurrentPerPartitionCursor
 from airbyte_cdk.test.mock_http import HttpMocker, HttpRequest, HttpResponse
+from airbyte_cdk.utils.traced_exception import AirbyteTracedException
 
 _CONFIG = {"start_date": "2024-07-01T00:00:00.000Z"}
 _MANIFEST = {
@@ -1060,3 +1062,84 @@ def test_retention_with_plain_string_unchanged():
             {"id": 2, "name": "item_2", "updated_at": "2024-07-14"},
         ]
         assert expected == records
+
+
+def _substream_delegating_manifest() -> dict:
+    """The full refresh stream reads one request per parent with a global cursor."""
+    manifest = copy.deepcopy(_MANIFEST)
+    full_refresh_stream = manifest["definitions"]["TestStream"]["full_refresh_stream"]
+    parent_stream = copy.deepcopy(full_refresh_stream)
+    parent_stream["name"] = "Parents"
+    parent_stream["retriever"]["requester"]["path"] = "/parents"
+    del parent_stream["incremental_sync"]
+    full_refresh_stream["retriever"]["requester"]["path"] = (
+        "/parents/{{ stream_partition.parent_id }}/items"
+    )
+    full_refresh_stream["retriever"]["requester"]["error_handler"] = {
+        "type": "DefaultErrorHandler",
+        "max_retries": 0,
+    }
+    full_refresh_stream["retriever"]["partition_router"] = {
+        "type": "SubstreamPartitionRouter",
+        "parent_stream_configs": [
+            {
+                "type": "ParentStreamConfig",
+                "parent_key": "id",
+                "partition_field": "parent_id",
+                "stream": parent_stream,
+            }
+        ],
+    }
+    full_refresh_stream["incremental_sync"]["global_substream_cursor"] = True
+    return manifest
+
+
+@freezegun.freeze_time("2024-07-15")
+def test_interrupted_full_refresh_substream_is_read_again_by_the_next_attempt(mocker):
+    """
+    A state without a cursor value would make the next attempt select the incremental stream, which never reads the
+    parents that the first attempt missed.
+    """
+    mocker.patch.object(ConcurrentPerPartitionCursor, "STATE_EMIT_INTERVAL_SECONDS", -1)
+    manifest = _substream_delegating_manifest()
+    items = {
+        parent_id: [{"id": parent_id, "updated_at": f"2024-07-0{parent_id}"}]
+        for parent_id in (1, 2, 3)
+    }
+
+    def read(state, failed_parent=None):
+        with HttpMocker() as http_mocker:
+            http_mocker.get(
+                HttpRequest(url="https://api.test.com/parents"),
+                HttpResponse(body=json.dumps([{"id": parent_id} for parent_id in items])),
+            )
+            for parent_id, records in items.items():
+                http_mocker.get(
+                    HttpRequest(url=f"https://api.test.com/parents/{parent_id}/items"),
+                    HttpResponse(
+                        body=json.dumps(records),
+                        status_code=500 if parent_id == failed_parent else 200,
+                    ),
+                )
+            source = ConcurrentDeclarativeSource(
+                source_config=manifest, config=_CONFIG, catalog=None, state=state
+            )
+            catalog = create_configured_catalog(source, _CONFIG)
+            messages = []
+            try:
+                for message in source.read(MagicMock(), _CONFIG, catalog, state):
+                    messages.append(message)
+            except AirbyteTracedException:
+                assert failed_parent
+            return (
+                [message.record.data["id"] for message in messages if message.type == Type.RECORD],
+                [message.state for message in messages if message.type == Type.STATE],
+            )
+
+    records, states = read(state=None, failed_parent=3)
+    assert sorted(records) == [1, 2]
+    assert states == []
+
+    records, states = read(state=states)
+    assert sorted(records) == [1, 2, 3]
+    assert states[-1].stream.stream_state.state == {"updated_at": "2024-07-03"}

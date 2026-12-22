@@ -328,8 +328,10 @@ class ConcurrentPerPartitionCursor(Cursor):
             if current_time is None:
                 return
             self._last_emission_time = current_time
-            # Skip state emit for global cursor if parent state is empty
-            if self._use_global_cursor and not self._parent_state:
+            # A global cursor does not advance before the stream completes, so this state repeats the incoming
+            # checkpoint. It keeps the source heartbeat alive while no partition returns records. Without a
+            # checkpoint, nothing is emitted, for the reason given in `ensure_at_least_one_state_emitted`.
+            if self._use_global_cursor and not self._has_checkpoint():
                 return
 
         self._connector_state_manager.update_state_for_stream(
