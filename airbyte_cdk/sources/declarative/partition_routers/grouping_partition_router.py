@@ -18,7 +18,7 @@ class GroupingPartitionRouter(PartitionRouter):
     Attributes:
         group_size (int): The number of partitions to include in each group.
         underlying_partition_router (PartitionRouter): The partition router whose output will be grouped.
-        deduplicate (bool): If True, ensures unique partitions within each group by removing duplicates based on the partition key.
+        deduplicate (bool): If True, each partition key is sent only once per sync, in the first group that includes it. Set to False when the parent stream can list a changed record again during the sync.
         config (Config): The connector configuration.
         parameters (Mapping[str, Any]): Additional parameters for interpolation and configuration.
     """
@@ -37,7 +37,8 @@ class GroupingPartitionRouter(PartitionRouter):
 
         This method processes partitions one at a time from the underlying router, maintaining a batch buffer.
         When the buffer reaches `group_size` or the underlying router is exhausted, it yields a grouped slice.
-        If deduplication is enabled, it tracks seen partition keys to ensure uniqueness within the current batch.
+        If deduplication is enabled, it tracks the seen partition keys for the whole sync, not only for the current batch. With `group_size: 1`
+        this gives exactly one slice per partition key.
 
         Yields:
             Iterable[StreamSlice]: An iterable of StreamSlice objects, where each slice contains a batch of partition values.

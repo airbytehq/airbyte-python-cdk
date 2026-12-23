@@ -2313,6 +2313,11 @@ class ModelToComponentFactory:
                     schema_loader,
                     retriever,
                     self._message_repository,
+                    on_read_start=(
+                        concurrent_cursor.on_partition_read_start
+                        if isinstance(concurrent_cursor, ConcurrentPerPartitionCursor)
+                        else None
+                    ),
                 ),
                 stream_slicer,
                 slice_limit=self._limit_slices_fetched,
