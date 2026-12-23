@@ -117,6 +117,9 @@ class ConcurrentPerPartitionCursor(Cursor):
     - **Global Cursor Fallback**
       New partitions use global state as the initial state to progress the state for deleted or new partitions. The history data added after the initial sync will be missing.
 
+    - **Repeated Partitions**
+      A parent stream sorted by update time lists a record again when the record changes during the sync. If the first read of its partition is still queued, the repeat is skipped, because that read starts after the change. If the first read has started, the partition is read again: the parent state moves past the new version of the record, so a skip would lose the change.
+
     CurrentPerPartitionCursor expects the state of the ConcurrentCursor to follow the format {cursor_field: cursor_value}.
     """
 
@@ -173,8 +176,10 @@ class ConcurrentPerPartitionCursor(Cursor):
         # Used to track the index of partitions that are not closed yet
         self._processing_partitions_indexes: List[int] = list()
         self._generated_partitions_count: int = 0
-        # Dictionary to map partition keys to their index
-        self._partition_key_to_index: dict[str, int] = {}
+        # Dictionary to map partition keys to the indexes of their open reads. A repeated partition has more than one.
+        self._partition_key_to_index: dict[str, List[int]] = {}
+        # Partitions whose latest read was generated but has not started
+        self._partitions_with_queued_read: set[str] = set()
 
         self._lock = threading.Lock()
         self._request_window_splitting_cursor: Optional[ConcurrentCursor] = None
@@ -226,6 +231,15 @@ class ConcurrentPerPartitionCursor(Cursor):
         if self._parent_state is not None:
             state["parent_state"] = self._parent_state
         return state
+
+    def on_partition_read_start(self, stream_slice: StreamSlice) -> None:
+        """
+        Called by the partition right before it reads its records. A repeat of the partition after this point is read again.
+        """
+        with self._lock:
+            self._partitions_with_queued_read.discard(
+                self._to_partition_key(stream_slice.partition)
+            )
 
     def close_partition(self, partition: Partition) -> None:
         # Attempt to retrieve the stream slice
@@ -372,19 +386,23 @@ class ConcurrentPerPartitionCursor(Cursor):
                 self._number_of_partitions += 1
                 self._cursor_per_partition[partition_key] = cursor
 
-        if partition_key in self._semaphore_per_partition:
-            if not self._IS_PARTITION_DUPLICATION_LOGGED:
-                logger.warning(f"Partition duplication detected for stream {self._stream_name}")
-                self._IS_PARTITION_DUPLICATION_LOGGED = True
-            return
-        else:
-            self._semaphore_per_partition[partition_key] = threading.Semaphore(0)
-
         with self._lock:
+            if partition_key in self._semaphore_per_partition:
+                if not self._IS_PARTITION_DUPLICATION_LOGGED:
+                    logger.warning(f"Partition duplication detected for stream {self._stream_name}")
+                    self._IS_PARTITION_DUPLICATION_LOGGED = True
+                if partition_key in self._partitions_with_queued_read:
+                    return
+                # The partition stays open until this read has generated all its slices too
+                self._partitions_done_generating_stream_slices.discard(partition_key)
+            else:
+                self._semaphore_per_partition[partition_key] = threading.Semaphore(0)
+            self._partitions_with_queued_read.add(partition_key)
+
             seq = self._generated_partitions_count
             self._generated_partitions_count += 1
             self._processing_partitions_indexes.append(seq)
-            self._partition_key_to_index[partition_key] = seq
+            self._partition_key_to_index.setdefault(partition_key, []).append(seq)
 
             if (
                 len(self._partition_parent_state_map) == 0
@@ -393,6 +411,8 @@ class ConcurrentPerPartitionCursor(Cursor):
                 ][self._PARENT_STATE]
                 != parent_state
             ):
+                # A repeated partition moves to the end, so the map stays in creation order
+                self._partition_parent_state_map.pop(partition_key, None)
                 self._partition_parent_state_map[partition_key] = (deepcopy(parent_state), seq)
 
         for cursor_slice, is_last_slice, _ in iterate_with_last_flag_and_state(
@@ -602,9 +622,10 @@ class ConcurrentPerPartitionCursor(Cursor):
 
         self._semaphore_per_partition.pop(partition_key, None)
         self._partitions_done_generating_stream_slices.discard(partition_key)
+        self._partitions_with_queued_read.discard(partition_key)
 
-        seq = self._partition_key_to_index.pop(partition_key)
-        self._processing_partitions_indexes.remove(seq)
+        for seq in self._partition_key_to_index.pop(partition_key):
+            self._processing_partitions_indexes.remove(seq)
 
         logger.debug(f"Partition {partition_key} fully processed and cleaned up.")
 

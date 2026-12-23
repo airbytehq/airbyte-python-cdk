@@ -500,3 +500,24 @@ def test_get_request_params_default(mock_config, mock_underlying_router):
         )
     )
     assert params == {}
+
+
+@pytest.mark.parametrize(
+    "deduplicate, expected_ids",
+    [(True, [["a"], ["b"]]), (False, [["a"], ["b"], ["a"]])],
+    ids=["deduplicate", "no_deduplicate"],
+)
+def test_deduplicate_covers_all_groups_of_the_sync(mock_config, deduplicate, expected_ids):
+    """A manifest can use `group_size: 1` to send one request per partition key, so the seen keys must outlive the group."""
+    router = GroupingPartitionRouter(
+        group_size=1,
+        underlying_partition_router=MagicMock(
+            stream_slices=lambda: (
+                StreamSlice(partition={"id": key}, cursor_slice={}) for key in ("a", "b", "a")
+            )
+        ),
+        deduplicate=deduplicate,
+        config=mock_config,
+    )
+
+    assert [stream_slice.partition["id"] for stream_slice in router.stream_slices()] == expected_ids

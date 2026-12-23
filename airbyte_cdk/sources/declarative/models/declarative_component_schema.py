@@ -3707,7 +3707,7 @@ class GroupingPartitionRouter(BaseModel):
     )
     deduplicate: Optional[bool] = Field(
         True,
-        description="If true, ensures that partitions are unique within each group by removing duplicates based on the partition key.",
+        description="If true, each partition key is sent only once per sync, in the first group that includes it. Later duplicates are removed, also when they would fall in another group. Set to false when the parent stream is sorted by update time and has no upper bound: a parent record that changes during the sync is then listed again, and with `incremental_dependency` its change is lost if the duplicate is removed.",
         title="Deduplicate Partitions",
     )
     parameters: Optional[Dict[str, Any]] = Field(None, alias="$parameters")

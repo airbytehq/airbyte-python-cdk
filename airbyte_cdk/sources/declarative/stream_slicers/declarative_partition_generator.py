@@ -1,6 +1,6 @@
 # Copyright (c) 2025 Airbyte, Inc., all rights reserved.
 
-from typing import Any, Iterable, Mapping, Optional, cast
+from typing import Any, Callable, Iterable, Mapping, Optional, cast
 
 from airbyte_cdk.sources.declarative.retrievers import Retriever
 from airbyte_cdk.sources.declarative.schema import SchemaLoader
@@ -39,11 +39,14 @@ class DeclarativePartitionFactory:
         retriever: Retriever,
         message_repository: MessageRepository,
         max_records_limit: Optional[int] = None,
+        on_read_start: Optional[Callable[[StreamSlice], None]] = None,
     ) -> None:
         """
         Every partition this factory creates reads through the same `retriever`, and the worker threads read partitions
         concurrently. Sharing it keeps one authenticator, HTTP session and async job repository per stream; see `Retriever`
         for what it requires from implementations.
+
+        `on_read_start` is called with the slice of a partition right before the partition reads its records.
         """
         self._stream_name = stream_name
         self._schema_loader = schema_loader
@@ -51,6 +54,7 @@ class DeclarativePartitionFactory:
         self._message_repository = message_repository
         self._max_records_limit = max_records_limit
         self._record_counter = RecordCounter()
+        self._on_read_start = on_read_start
 
     def create(self, stream_slice: StreamSlice) -> Partition:
         return DeclarativePartition(
@@ -61,6 +65,7 @@ class DeclarativePartitionFactory:
             max_records_limit=self._max_records_limit,
             stream_slice=stream_slice,
             record_counter=self._record_counter,
+            on_read_start=self._on_read_start,
         )
 
 
@@ -74,6 +79,7 @@ class DeclarativePartition(Partition):
         max_records_limit: Optional[int],
         stream_slice: StreamSlice,
         record_counter: RecordCounter,
+        on_read_start: Optional[Callable[[StreamSlice], None]] = None,
     ):
         self._stream_name = stream_name
         self._schema_loader = schema_loader
@@ -83,11 +89,14 @@ class DeclarativePartition(Partition):
         self._stream_slice = stream_slice
         self._hash = SliceHasher.hash(self._stream_name, self._stream_slice)
         self._record_counter = record_counter
+        self._on_read_start = on_read_start
 
     def read(self) -> Iterable[Record]:
         if self._max_records_limit is not None:
             if self._record_counter.get_total_records() >= self._max_records_limit:
                 return
+        if self._on_read_start:
+            self._on_read_start(self._stream_slice)
         for stream_data in self._retriever.read_records(
             self._schema_loader.get_json_schema(), self._stream_slice
         ):
