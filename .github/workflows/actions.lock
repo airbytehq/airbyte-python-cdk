@@ -85,7 +85,7 @@ workflows:
         - 'actions/setup-python@v5.6.0'
         - 'snok/install-poetry@v1.4.2'
     '.github/workflows/release_drafter.yml':
-        - 'aaronsteers/semantic-pr-release-drafter@v2.2.0'
+        - 'aaronsteers/semantic-pr-release-drafter@v2.6.0'
     '.github/workflows/semantic_pr_check.yml':
         - 'actions/github-script@v8.0.0'
         - 'amannn/action-semantic-pull-request@v6.1.1'
@@ -107,9 +107,9 @@ workflows:
         - 'actions/checkout@v4.4.0'
         - 'peter-evans/create-or-update-comment@v4.0.0'
 dependencies:
-    'aaronsteers/semantic-pr-release-drafter@v2.2.0':
-        ref: 'v2.2.0'
-        commit: 'sha1-f9c46b42299873804471af7a5cb066d0a53d7e8c'
+    'aaronsteers/semantic-pr-release-drafter@v2.6.0':
+        ref: 'v2.6.0'
+        commit: 'sha1-8ebe479080d2ecb71377d5d6622ff97ca55b4655'
         owner_id: 18150651
         repo_id: 1136594300
     'actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32':
