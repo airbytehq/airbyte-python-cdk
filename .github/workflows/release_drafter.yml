@@ -29,6 +29,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Update the release draft
-        uses: aaronsteers/semantic-pr-release-drafter@v2.2.0
+        uses: aaronsteers/semantic-pr-release-drafter@v2.6.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
